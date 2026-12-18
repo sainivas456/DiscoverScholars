@@ -1,0 +1,380 @@
+import logging
+from datetime import date
+from typing import Any
+
+import httpx
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from app.core.config import CANONICAL_DOMAINS, get_settings
+
+logger = logging.getLogger(__name__)
+
+OPENALEX_BASE = "https://api.openalex.org"
+
+
+def strip_openalex_id(uri: str | None) -> str:
+    if not uri:
+        return ""
+    return uri.rstrip("/").split("/")[-1]
+
+
+def reconstruct_abstract(inverted_index: dict[str, list[int]] | None) -> str:
+    if not inverted_index or not isinstance(inverted_index, dict):
+        return ""
+    positions: dict[int, str] = {}
+    for word, idxs in inverted_index.items():
+        if not isinstance(idxs, list):
+            continue
+        for pos in idxs:
+            if isinstance(pos, int):
+                positions[pos] = word
+    if not positions:
+        return ""
+    return " ".join(positions[i] for i in sorted(positions))
+
+
+def infer_canonical_domain(query_or_domain: str, topics: list[str] | None = None) -> str:
+    """Map an arbitrary query or OpenAlex topic list to one of the 8 canonical domains."""
+    q = (query_or_domain or "").lower()
+    for domain in CANONICAL_DOMAINS:
+        if domain.lower() == q or domain.lower() in q:
+            return domain
+
+    text = f"{q} {' '.join(topics or [])}".lower()
+    heuristics: list[tuple[str, tuple[str, ...]]] = [
+        ("Quantum Computing", ("quantum", "qubit", "entanglement", "superconducting circuit")),
+        (
+            "Graph Neural Networks",
+            ("graph neural", "gnn", "graph convolutional", "node embedding", "message passing"),
+        ),
+        (
+            "Natural Language Processing",
+            (
+                "natural language",
+                "nlp",
+                "language model",
+                "llm",
+                "transformer",
+                "machine translation",
+                "question answering",
+                "text classification",
+            ),
+        ),
+        (
+            "Computer Vision",
+            (
+                "computer vision",
+                "image recognition",
+                "object detection",
+                "segmentation",
+                "convolutional neural",
+                "visual",
+                "diffusion model",
+            ),
+        ),
+        (
+            "Bioinformatics",
+            (
+                "bioinformatics",
+                "genomic",
+                "proteomic",
+                "rna",
+                "dna",
+                "single-cell",
+                "protein folding",
+                "molecular biology",
+            ),
+        ),
+        (
+            "Neuroscience",
+            (
+                "neuroscience",
+                "brain",
+                "neural circuit",
+                "cortex",
+                "synap",
+                "fmri",
+                "cognitive",
+                "neuron",
+            ),
+        ),
+        (
+            "Climate Science",
+            (
+                "climate",
+                "global warming",
+                "carbon",
+                "atmospher",
+                "greenhouse",
+                "renewable energy",
+                "earth system",
+            ),
+        ),
+        (
+            "Machine Learning",
+            (
+                "machine learning",
+                "deep learning",
+                "reinforcement learning",
+                "neural network",
+                "optimization",
+                "artificial intelligence",
+            ),
+        ),
+    ]
+    for domain, keywords in heuristics:
+        if any(kw in text for kw in keywords):
+            return domain
+    return "Machine Learning"
+
+
+def parse_openalex_work(work: dict[str, Any], default_domain: str) -> dict[str, Any] | None:
+    work_id = strip_openalex_id(work.get("id"))
+    title = (work.get("display_name") or work.get("title") or "").strip()
+    if not work_id or not title:
+        return None
+
+    abstract = reconstruct_abstract(work.get("abstract_inverted_index"))
+    year = int(work.get("publication_year") or 0)
+    if year < 1950 or year > 2030:
+        return None
+
+    pub_date: date | None = None
+    raw_date = work.get("publication_date")
+    if isinstance(raw_date, str):
+        try:
+            pub_date = date.fromisoformat(raw_date[:10])
+        except ValueError:
+            pub_date = None
+
+    citations = int(work.get("cited_by_count") or 0)
+
+    # Extract authors (structured + display names)
+    authors: list[dict[str, Any]] = []
+    authors_display: list[str] = []
+    for idx, authorship in enumerate((work.get("authorships") or [])[:15]):
+        author_obj = authorship.get("author") or {}
+        a_id = strip_openalex_id(author_obj.get("id"))
+        a_name = (author_obj.get("display_name") or "").strip()
+        if not a_name:
+            continue
+        insts = authorship.get("institutions") or []
+        inst_name = insts[0].get("display_name") if insts else None
+        authors_display.append(a_name)
+        if a_id:
+            authors.append(
+                {
+                    "id": a_id,
+                    "name": a_name,
+                    "institution": inst_name,
+                    "position": idx,
+                }
+            )
+
+    # Extract topics/concepts
+    topics_seen: list[str] = []
+    for item in (work.get("topics") or [])[:6]:
+        name = (item.get("display_name") or "").strip()
+        if name and name not in topics_seen:
+            topics_seen.append(name)
+    for item in (work.get("concepts") or [])[:8]:
+        name = (item.get("display_name") or "").strip()
+        score = float(item.get("score") or 0)
+        if name and score >= 0.25 and name not in topics_seen:
+            topics_seen.append(name)
+    for item in (work.get("keywords") or [])[:6]:
+        name = (item.get("display_name") or item.get("keyword") or "").strip()
+        if name and name not in topics_seen:
+            topics_seen.append(name)
+
+    primary_location = work.get("primary_location") or {}
+    source = primary_location.get("source") or {}
+    venue = source.get("display_name")
+    landing_url = primary_location.get("landing_page_url") or work.get("doi")
+    open_access = work.get("open_access") or {}
+    pdf_url = primary_location.get("pdf_url") or open_access.get("oa_url")
+    doi = work.get("doi")
+    if isinstance(doi, str) and doi.startswith("https://doi.org/"):
+        doi = doi.replace("https://doi.org/", "")
+
+    references = [
+        strip_openalex_id(ref)
+        for ref in (work.get("referenced_works") or [])
+        if strip_openalex_id(ref)
+    ]
+
+    domain = (
+        default_domain
+        if default_domain in CANONICAL_DOMAINS
+        else infer_canonical_domain(default_domain, topics_seen)
+    )
+
+    return {
+        "id": work_id,
+        "title": title,
+        "abstract": abstract,
+        "year": year,
+        "publication_date": pub_date,
+        "citations_count": citations,
+        "primary_domain": domain,
+        "topics": topics_seen[:12],
+        "authors_display": authors_display,
+        "authors": authors,
+        "venue": venue[:255] if isinstance(venue, str) else None,
+        "doi": doi[:255] if isinstance(doi, str) else None,
+        "landing_url": landing_url,
+        "pdf_url": pdf_url,
+        "references": references,
+    }
+
+
+def _headers() -> dict[str, str]:
+    settings = get_settings()
+    return {
+        "User-Agent": f"DiscoverScholars/1.0 (mailto:{settings.openalex_mailto})",
+        "Accept": "application/json",
+    }
+
+
+@retry(
+    retry=retry_if_exception_type((httpx.HTTPStatusError, httpx.TransportError)),
+    stop=stop_after_attempt(4),
+    wait=wait_exponential(multiplier=1.0, min=1.0, max=12.0),
+    reraise=True,
+)
+def _get_json(client: httpx.Client, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    resp = client.get(url, params=params, headers=_headers(), timeout=30.0)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def fetch_openalex_works(
+    query: str,
+    domain: str,
+    limit: int = 50,
+    sort: str = "cited_by_count:desc",
+    require_abstract: bool = True,
+) -> list[dict[str, Any]]:
+    """Fetch works from OpenAlex REST API with pagination and polite-pool headers."""
+    settings = get_settings()
+    results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    cursor = "*"
+
+    filter_parts = ["type:article|preprint|review", "from_publication_date:2005-01-01"]
+    if require_abstract:
+        filter_parts.append("has_abstract:true")
+    filter_expr = ",".join(filter_parts)
+
+    with httpx.Client() as client:
+        while len(results) < limit and cursor:
+            per_page = min(200, max(25, limit - len(results)))
+            params: dict[str, Any] = {
+                "search": query,
+                "filter": filter_expr,
+                "sort": sort,
+                "per-page": per_page,
+                "cursor": cursor,
+                "mailto": settings.openalex_mailto,
+            }
+            data = _get_json(client, f"{OPENALEX_BASE}/works", params)
+            raw_items = data.get("results") or []
+            if not raw_items:
+                break
+
+            for raw in raw_items:
+                parsed = parse_openalex_work(raw, default_domain=domain)
+                if not parsed or parsed["id"] in seen_ids:
+                    continue
+                if require_abstract and len(parsed["abstract"]) < 40:
+                    continue
+                seen_ids.add(parsed["id"])
+                results.append(parsed)
+                if len(results) >= limit:
+                    break
+
+            cursor = (data.get("meta") or {}).get("next_cursor")
+
+    return results
+
+
+def search_openalex_authors(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    settings = get_settings()
+    with httpx.Client() as client:
+        data = _get_json(
+            client,
+            f"{OPENALEX_BASE}/authors",
+            {
+                "search": query,
+                "per-page": limit,
+                "mailto": settings.openalex_mailto,
+            },
+        )
+    out: list[dict[str, Any]] = []
+    for item in data.get("results") or []:
+        author_id = strip_openalex_id(item.get("id"))
+        if not author_id:
+            continue
+        insts = item.get("last_known_institutions") or []
+        institution = insts[0].get("display_name") if insts else None
+        summary_stats = item.get("summary_stats") or {}
+        top_topics = [
+            t.get("display_name")
+            for t in (item.get("topics") or [])[:4]
+            if t.get("display_name")
+        ]
+        out.append(
+            {
+                "id": author_id,
+                "name": item.get("display_name") or author_id,
+                "institution": institution,
+                "works_count": int(item.get("works_count") or 0),
+                "citations_count": int(item.get("cited_by_count") or 0),
+                "h_index": int(summary_stats.get("h_index") or 0),
+                "top_topics": top_topics,
+            }
+        )
+    return out
+
+
+def fetch_openalex_author_profile(author_id: str) -> dict[str, Any]:
+    clean_id = strip_openalex_id(author_id)
+    settings = get_settings()
+    with httpx.Client() as client:
+        item = _get_json(
+            client,
+            f"{OPENALEX_BASE}/authors/{clean_id}",
+            {"mailto": settings.openalex_mailto},
+        )
+    insts = item.get("last_known_institutions") or []
+    summary_stats = item.get("summary_stats") or {}
+    return {
+        "id": strip_openalex_id(item.get("id")) or clean_id,
+        "name": item.get("display_name") or clean_id,
+        "institution": insts[0].get("display_name") if insts else None,
+        "works_count": int(item.get("works_count") or 0),
+        "citations_count": int(item.get("cited_by_count") or 0),
+        "h_index": int(summary_stats.get("h_index") or 0),
+    }
+
+
+def fetch_openalex_author_works(author_id: str, limit: int = 15) -> list[dict[str, Any]]:
+    clean_id = strip_openalex_id(author_id)
+    settings = get_settings()
+    with httpx.Client() as client:
+        data = _get_json(
+            client,
+            f"{OPENALEX_BASE}/works",
+            {
+                "filter": f"author.id:{clean_id}",
+                "sort": "cited_by_count:desc",
+                "per-page": min(50, limit),
+                "mailto": settings.openalex_mailto,
+            },
+        )
+    parsed_list: list[dict[str, Any]] = []
+    for raw in data.get("results") or []:
+        parsed = parse_openalex_work(raw, default_domain="auto")
+        if parsed:
+            parsed_list.append(parsed)
+    return parsed_list

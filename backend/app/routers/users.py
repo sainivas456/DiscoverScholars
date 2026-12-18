@@ -1,142 +1,177 @@
+import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
-from typing import List, Dict, Any, Optional
-from app.db.database import get_db
-from app.db.models import User, Paper, Bookmark
-from app.schemas import UserResponse, UserUpdateRequest, PaperResponse, SimilarPapersResponse, BookmarkResponse, RecommendationResponse
-from app.routers.auth import get_current_user, user_to_response
-import json
-import uuid
-from datetime import datetime
 
+from app.core.config import CANONICAL_DOMAINS
+from app.core.deps import get_current_user, serialize_user
+from app.db.models import Author, Bookmark, Paper, PaperAuthor, User
+from app.db.session import get_db
+from app.schemas.api import (
+    OpenAlexAuthorCandidate,
+    OpenAlexAuthorLinkRequest,
+    PaperSummary,
+    UserResponse,
+    UserUpdateRequest,
+)
+from app.services.openalex_client import (
+    fetch_openalex_author_profile,
+    fetch_openalex_author_works,
+    search_openalex_authors,
+)
+from app.services.paper_serializer import serialize_papers
+
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
-@router.get("/{user_id}", response_model=UserResponse)
-async def get_user_by_id(
-    user_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Get user profile by user ID
-    """
-    # Check if the requested user exists
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-    
-    return user_to_response(user)
 
-@router.put("/{user_id}", response_model=UserResponse)
-async def update_user_profile(
-    user_id: str,
-    user_data: UserUpdateRequest,
+@router.get("/me", response_model=UserResponse)
+def get_my_profile(
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Update user profile information
-    """
-    # Check if user exists
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-    
-    # Check if current user is updating their own profile
-    if current_user.id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot update other user's profile"
-        )
-    
-    # Update allowed fields
-    if user_data.name is not None:
-        user.name = user_data.name
-    if user_data.title is not None:
-        user.title = user_data.title
-    if user_data.institution is not None:
-        user.institution = user_data.institution
-    if user_data.interests is not None:
-        user.interests = json.dumps(user_data.interests)
-    
-    # Update the user in the database
-    user.updated_at = datetime.utcnow()
+) -> UserResponse:
+    return serialize_user(current_user, db)
+
+
+@router.put("/me", response_model=UserResponse)
+def update_my_profile(
+    payload: UserUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    if payload.name is not None:
+        current_user.name = payload.name.strip()
+    if payload.title is not None:
+        current_user.title = payload.title.strip() or None
+    if payload.institution is not None:
+        current_user.institution = payload.institution.strip() or None
+    if payload.stations is not None:
+        valid = [s for s in payload.stations if s in CANONICAL_DOMAINS]
+        if valid:
+            current_user.stations = list(dict.fromkeys(valid))
+    if payload.focus_tags is not None:
+        cleaned = [t.strip() for t in payload.focus_tags if t and t.strip()]
+        current_user.focus_tags = list(dict.fromkeys(cleaned))[:25]
+
     db.commit()
-    db.refresh(user)
-    
-    return user_to_response(user)
+    db.refresh(current_user)
+    return serialize_user(current_user, db)
 
-@router.get("/{user_id}/bookmarks", response_model=List[PaperResponse])
-async def get_user_bookmarks(
-    user_id: str,
+
+@router.get("/me/bookmarks", response_model=list[PaperSummary])
+def get_my_bookmarks(
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Get user bookmarked papers
-    """
-    # Check if user exists
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-    
-    # Check if current user is requesting their own bookmarks
-    if current_user.id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access other users' bookmarks"
-        )
-    
-    # Get bookmarks
-    bookmarks = db.query(Bookmark).filter(Bookmark.user_id == user_id).all()
-    if not bookmarks:
+) -> list[PaperSummary]:
+    papers = list(
+        db.scalars(
+            select(Paper)
+            .join(Bookmark, Bookmark.paper_id == Paper.id)
+            .where(Bookmark.user_id == current_user.id)
+            .order_by(desc(Bookmark.created_at))
+        ).all()
+    )
+    return serialize_papers(db, papers, user_id=current_user.id)
+
+
+@router.get("/me/papers", response_model=list[PaperSummary])
+def get_my_authored_papers(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[PaperSummary]:
+    if not current_user.openalex_author_id:
         return []
-    
-    # Get papers for each bookmark
-    paper_ids = [bookmark.paper_id for bookmark in bookmarks]
-    papers = db.query(Paper).filter(Paper.id.in_(paper_ids)).all()
-    
-    # Convert to response format
-    from app.routers.papers import paper_to_response
-    return [paper_to_response(paper, current_user.id, db) for paper in papers]
+    papers = list(
+        db.scalars(
+            select(Paper)
+            .join(PaperAuthor, PaperAuthor.paper_id == Paper.id)
+            .where(PaperAuthor.author_id == current_user.openalex_author_id)
+            .order_by(desc(Paper.citations_count), desc(Paper.year))
+        ).all()
+    )
+    return serialize_papers(db, papers, user_id=current_user.id)
 
-@router.post("/{user_id}/papers/{paper_id}/download")
-async def download_paper(
-    user_id: str,
-    paper_id: str,
+
+@router.get("/me/openalex-author/search", response_model=list[OpenAlexAuthorCandidate])
+def search_author_candidates(
+    q: str = Query(min_length=2, max_length=120),
+    current_user: User = Depends(get_current_user),
+) -> list[OpenAlexAuthorCandidate]:
+    try:
+        candidates = search_openalex_authors(q, limit=8)
+    except Exception as exc:
+        logger.warning("OpenAlex author search failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to reach OpenAlex author search right now.",
+        ) from exc
+    return [OpenAlexAuthorCandidate(**item) for item in candidates]
+
+
+@router.post("/me/openalex-author/link", response_model=UserResponse)
+def link_openalex_author(
+    payload: OpenAlexAuthorLinkRequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Generate a download link for a paper
-    """
-    # Check if user exists and is the current user
-    if current_user.id != user_id:
+) -> UserResponse:
+    try:
+        profile = fetch_openalex_author_profile(payload.openalex_author_id)
+    except Exception as exc:
+        logger.warning("OpenAlex author lookup failed: %s", exc)
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot download papers for other users"
-        )
-    
-    # Check if paper exists
-    paper = db.query(Paper).filter(Paper.id == paper_id).first()
-    if not paper:
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to fetch OpenAlex author profile.",
+        ) from exc
+
+    author_id = profile["id"]
+    conflict = db.scalar(
+        select(User).where(User.openalex_author_id == author_id, User.id != current_user.id)
+    )
+    if conflict:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Paper not found"
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This OpenAlex author profile is already linked to another account.",
         )
-    
-    # In a real implementation, we'd generate a download URL or stream the PDF
-    # For now, we'll return a mock download URL
-    download_url = f"/api/papers/{paper_id}/download"
-    
-    return {"download_url": download_url, "filename": f"{paper.title.replace(' ', '_')}.pdf"}
+
+    # Upsert Author row
+    author = db.get(Author, author_id)
+    if not author:
+        author = Author(
+            id=author_id,
+            name=profile["name"],
+            institution=profile["institution"],
+            works_count=profile["works_count"],
+            citations_count=profile["citations_count"],
+            h_index=profile["h_index"],
+        )
+        db.add(author)
+    else:
+        author.name = profile["name"]
+        author.institution = profile["institution"] or author.institution
+        author.works_count = profile["works_count"]
+        author.citations_count = profile["citations_count"]
+        author.h_index = profile["h_index"]
+
+    current_user.openalex_author_id = author_id
+    if not current_user.institution and profile["institution"]:
+        current_user.institution = profile["institution"]
+    current_user.researcher_stats = {
+        "citations": profile["citations_count"],
+        "papers": profile["works_count"],
+        "h_index": profile["h_index"],
+    }
+    db.commit()
+
+    # Best-effort sync of author's top works into Postgres so Profile Publications shows real papers
+    try:
+        from app.services.ingest_service import upsert_parsed_works
+
+        works = fetch_openalex_author_works(author_id, limit=12)
+        if works:
+            upsert_parsed_works(db, works, compute_embeddings=True, compute_genomes=True)
+    except Exception as exc:
+        logger.warning("Failed to ingest linked author's works: %s", exc)
+
+    db.refresh(current_user)
+    return serialize_user(current_user, db)
