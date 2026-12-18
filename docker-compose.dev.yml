@@ -1,0 +1,16 @@
+# Hybrid & hot-reload development overrides
+# Usage:
+#   DB only (hybrid macOS native dev): docker compose up -d db
+#   Full dev stack with hot-reload:    docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  backend:
+    environment:
+      ENVIRONMENT: development
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/ml:/app/ml
+      - ./backend/alembic:/app/alembic
+      - hf_cache:/app/.cache/huggingface
+    command: >
+      sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"

@@ -1,0 +1,44 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.claude/
+.vscode/*
+!.vscode/settings.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.db_initialized
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+playwright-report/
+test-results/
+
+# Large binary ML artifacts & legacy pickles
+backend/models/*.pkl
+backend/models/*.gpickle
+backend/models/*.bin
+*.gexf
+notebooks/.ipynb_checkpoints/

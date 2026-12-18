@@ -1,0 +1,115 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 240 50% 98%;
+    --foreground: 240 10% 3.9%;
+    
+    /* Vibrant gradients for cards and accents */
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    
+    /* Bright primary color */
+    --primary: 246 80% 60%;
+    --primary-foreground: 0 0% 100%;
+    
+    /* Soft secondary color */
+    --secondary: 240 30% 96%;
+    --secondary-foreground: 240 10% 3.9%;
+    
+    /* Muted tones */
+    --muted: 240 10% 97%;
+    --muted-foreground: 240 10% 40%;
+    
+    /* Accent colors */
+    --accent: 270 76% 95%;
+    --accent-foreground: 270 70% 35%;
+    
+    /* Other system colors */
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 90%;
+    --ring: 246 80% 60%;
+    --radius: 1rem;
+  }
+
+  * {
+    @apply border-border antialiased;
+  }
+
+  body {
+    @apply bg-background text-foreground font-[Inter];
+    background-image: 
+      radial-gradient(circle at top left, rgba(155, 135, 245, 0.15) 0%, transparent 40%),
+      radial-gradient(circle at bottom right, rgba(30, 174, 219, 0.15) 0%, transparent 40%);
+    background-attachment: fixed;
+  }
+}
+
+.glass {
+  @apply bg-white/90 backdrop-blur-sm border border-white/40 shadow-lg;
+}
+
+.card-hover {
+  @apply transition-all duration-300 hover:shadow-lg hover:-translate-y-1;
+}
+
+.gradient-text {
+  @apply bg-clip-text text-transparent bg-gradient-to-r from-[#9b87f5] via-[#1EAEDB] to-[#9b87f5];
+}
+
+.hero-gradient {
+  @apply bg-gradient-to-br from-[#E5DEFF] via-[#F1F0FB] to-[#FEC6A1]/30;
+}
+
+.card-gradient {
+  @apply bg-gradient-to-br from-white to-secondary/80 backdrop-blur-sm;
+}
+
+/* Animation utilities */
+@keyframes float {
+  0% { transform: translateY(0px); }
+  50% { transform: translateY(-10px); }
+  100% { transform: translateY(0px); }
+}
+
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+
+/* Hide scrollbar for Chrome, Safari and Opera */
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hide scrollbar for IE, Edge and Firefox */
+.scrollbar-hide {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}
+
+/* Paper Genome line styles */
+.genome-line {
+  @apply h-1.5 rounded-full overflow-hidden transition-all duration-300;
+}
+
+.genome-line:hover {
+  @apply h-2.5;
+}
+
+/* Interactive tooltip styles */
+.interactive-tooltip {
+  @apply invisible absolute z-10 bg-white rounded-lg shadow-lg p-3 text-sm opacity-0 transition-opacity duration-300 pointer-events-none;
+}
+
+.tooltip-trigger:hover .interactive-tooltip {
+  @apply visible opacity-100;
+}
