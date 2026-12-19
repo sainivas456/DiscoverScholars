@@ -1,284 +1,407 @@
+import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+import type {
+  AuthTokenResponse,
+  BookmarkToggleResponse,
+  CitationGrowthPoint,
+  DomainTrendItem,
+  EgoGraphResponse,
+  GraphLandscapeResponse,
+  NotificationItem,
+  NotificationsResponse,
+  OpenAlexAuthorCandidate,
+  PaperGenomeResponse,
+  PaperSearchResponse,
+  PaperSummary,
+  RecommendationResponse,
+  ResearchActivityResponse,
+  ResearchStationsResponse,
+  SimilarPapersResponse,
+  SyncJobResponse,
+  TopicsCatalogResponse,
+  UserProfile,
+} from "@/types/api";
 
-import axios from 'axios';
+const API_URL = import.meta.env.VITE_API_URL || "/api/v1";
 
-// Define base URL for API requests
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+// Access token lives strictly in memory (refresh token is HttpOnly cookie)
+let accessTokenMemory: string | null = null;
+let onUnauthorizedCallback: (() => void) | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
 
-// Create axios instance with increased timeout
-const axiosInstance = axios.create({
+export function setAccessToken(token: string | null): void {
+  accessTokenMemory = token;
+}
+
+export function getAccessToken(): string | null {
+  return accessTokenMemory;
+}
+
+export function registerUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedCallback = handler;
+}
+
+export const apiClient = axios.create({
   baseURL: API_URL,
+  withCredentials: true,
   headers: {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
   },
-  timeout: 30000, // Increase timeout to 30 seconds
+  timeout: 30000,
 });
 
-// Add request interceptor to include auth token
-axiosInstance.interceptors.request.use((config) => {
-  const token = localStorage.getItem('auth_token');
-  if (token) {
-    config.headers['Authorization'] = `Bearer ${token}`;
+apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (accessTokenMemory) {
+    config.headers.Authorization = `Bearer ${accessTokenMemory}`;
   }
   return config;
-}, (error) => {
-  return Promise.reject(error);
 });
 
-// Add response interceptor for better error handling
-axiosInstance.interceptors.response.use(
+async function attemptSilentRefresh(): Promise<string | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = axios
+      .post<AuthTokenResponse>(`${API_URL}/auth/refresh`, {}, { withCredentials: true })
+      .then((res) => {
+        accessTokenMemory = res.data.access_token;
+        return res.data.access_token;
+      })
+      .catch(() => {
+        accessTokenMemory = null;
+        return null;
+      })
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
+apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    // Handle authentication errors
-    if (error.response && error.response.status === 401) {
-      // Clear auth token if unauthorized
-      localStorage.removeItem('auth_token');
-      localStorage.removeItem('user_id');
-      
-      // Redirect to login page if not already there
-      if (!window.location.pathname.includes('/auth')) {
-        window.location.href = '/auth';
+  async (error: AxiosError) => {
+    const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    const isAuthRoute =
+      original?.url?.includes("/auth/login") ||
+      original?.url?.includes("/auth/signup") ||
+      original?.url?.includes("/auth/refresh");
+
+    if (error.response?.status === 401 && original && !original._retry && !isAuthRoute) {
+      original._retry = true;
+      const newToken = await attemptSilentRefresh();
+      if (newToken) {
+        original.headers.Authorization = `Bearer ${newToken}`;
+        return apiClient(original);
+      }
+      if (onUnauthorizedCallback) {
+        onUnauthorizedCallback();
       }
     }
     return Promise.reject(error);
   }
 );
 
-// Authentication API
-export const authAPI = {
-  login: async (email: string, password: string) => {
-    const formData = new URLSearchParams();
-    formData.append('username', email);
-    formData.append('password', password);
-
-    try {
-      const response = await axiosInstance.post('/auth/login', formData, {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-      });
-      return response.data;
-    } catch (error: any) {
-      console.error('Login error:', error.response?.data || error.message);
-      throw new Error(error.response?.data?.detail || 'Login failed. Please check your credentials.');
+export function extractApiError(error: unknown, fallback = "Something went wrong. Please try again."): string {
+  if (axios.isAxiosError(error)) {
+    const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail;
+    if (typeof detail === "string") {
+      return detail;
     }
-  },
+    if (detail && typeof detail === "object" && "errors" in detail) {
+      const errs = (detail as { errors?: unknown }).errors;
+      if (Array.isArray(errs)) {
+        return errs.map(String).join(" • ");
+      }
+    }
+    if (error.message) {
+      return error.message;
+    }
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return fallback;
+}
 
-  signup: async (userData: {
+export const authAPI = {
+  signup: async (payload: {
     name: string;
     email: string;
     password: string;
+    user_type: "general" | "researcher";
     title?: string;
     institution?: string;
-    interests?: string[];
-    user_type?: 'researcher' | 'general';
-  }) => {
+  }): Promise<AuthTokenResponse> => {
+    const { data } = await apiClient.post<AuthTokenResponse>("/auth/signup", payload);
+    setAccessToken(data.access_token);
+    return data;
+  },
+
+  login: async (email: string, password: string): Promise<AuthTokenResponse> => {
+    const { data } = await apiClient.post<AuthTokenResponse>("/auth/login", { email, password });
+    setAccessToken(data.access_token);
+    return data;
+  },
+
+  refresh: async (): Promise<AuthTokenResponse> => {
+    const { data } = await apiClient.post<AuthTokenResponse>("/auth/refresh", {});
+    setAccessToken(data.access_token);
+    return data;
+  },
+
+  logout: async (): Promise<void> => {
     try {
-      const response = await axiosInstance.post('/auth/signup', userData);
-      return response.data;
-    } catch (error: any) {
-      console.error('Signup error:', error.response?.data || error.message);
-      throw new Error(error.response?.data?.detail || 'Registration failed. Please try again.');
+      await apiClient.post("/auth/logout", {});
+    } finally {
+      setAccessToken(null);
     }
   },
 
-  verifyToken: async () => {
-    try {
-      const response = await axiosInstance.get('/auth/verify');
-      return response.data;
-    } catch (error) {
-      console.error('Token verification failed');
-      throw error;
-    }
+  me: async (): Promise<UserProfile> => {
+    const { data } = await apiClient.get<UserProfile>("/auth/me");
+    return data;
   },
 
-  githubLogin: async (code: string, redirectUri: string) => {
-    try {
-      const response = await axiosInstance.post('/auth/github', { code, redirect_uri: redirectUri });
-      return response.data;
-    } catch (error: any) {
-      console.error('GitHub login error:', error.response?.data || error.message);
-      throw new Error(error.response?.data?.detail || 'GitHub authentication failed');
-    }
-  },
-  
-  orcidLogin: async (code: string, redirectUri: string) => {
-    try {
-      const response = await axiosInstance.post('/auth/orcid', { code, redirect_uri: redirectUri });
-      return response.data;
-    } catch (error: any) {
-      console.error('ORCID login error:', error.response?.data || error.message);
-      throw new Error(error.response?.data?.detail || 'ORCID authentication failed');
-    }
-  },
-
-  getCurrentUser: async () => {
-    try {
-      const response = await axiosInstance.get('/auth/user');
-      return response.data;
-    } catch (error) {
-      console.error('Failed to get current user');
-      throw error;
-    }
+  updateOnboarding: async (payload: {
+    stations?: string[];
+    focus_tags?: string[];
+    has_completed_onboarding: boolean;
+    has_selected_topics: boolean;
+  }): Promise<UserProfile> => {
+    const { data } = await apiClient.post<UserProfile>("/auth/onboarding", payload);
+    return data;
   },
 };
 
-// Papers API
+export const usersAPI = {
+  getProfile: async (): Promise<UserProfile> => {
+    const { data } = await apiClient.get<UserProfile>("/users/me");
+    return data;
+  },
+
+  updateProfile: async (payload: {
+    name?: string;
+    title?: string;
+    institution?: string;
+    stations?: string[];
+    focus_tags?: string[];
+  }): Promise<UserProfile> => {
+    const { data } = await apiClient.put<UserProfile>("/users/me", payload);
+    return data;
+  },
+
+  getBookmarks: async (): Promise<PaperSummary[]> => {
+    const { data } = await apiClient.get<PaperSummary[]>("/users/me/bookmarks");
+    return data;
+  },
+
+  getAuthoredPapers: async (): Promise<PaperSummary[]> => {
+    const { data } = await apiClient.get<PaperSummary[]>("/users/me/papers");
+    return data;
+  },
+
+  searchOpenAlexAuthors: async (query: string): Promise<OpenAlexAuthorCandidate[]> => {
+    const { data } = await apiClient.get<OpenAlexAuthorCandidate[]>(
+      "/users/me/openalex-author/search",
+      { params: { q: query } }
+    );
+    return data;
+  },
+
+  linkOpenAlexAuthor: async (openalexAuthorId: string): Promise<UserProfile> => {
+    const { data } = await apiClient.post<UserProfile>("/users/me/openalex-author/link", {
+      openalex_author_id: openalexAuthorId,
+    });
+    return data;
+  },
+};
+
+export interface PaperSearchParams {
+  query?: string;
+  domains?: string[];
+  tags?: string[];
+  yearFrom?: number;
+  yearTo?: number;
+  minCitations?: number;
+  sortBy?: "relevance" | "date" | "citations";
+  limit?: number;
+  offset?: number;
+}
+
 export const papersAPI = {
-  getPapers: async (filters?: any) => {
-    // Build query parameters from filters
-    let params = {};
-    
-    if (filters) {
-      if (filters.query) {
-        params = { ...params, query: filters.query };
-      }
-      if (filters.topics && filters.topics.length > 0) {
-        params = { ...params, topic: filters.topics };
-      }
-      if (filters.yearRange && filters.yearRange.length === 2) {
-        params = { 
-          ...params, 
-          year_from: filters.yearRange[0], 
-          year_to: filters.yearRange[1] 
-        };
-      }
-      if (filters.sortBy) {
-        params = { ...params, sort_by: filters.sortBy };
-      }
+  search: async (params: PaperSearchParams = {}): Promise<PaperSearchResponse> => {
+    const searchParams = new URLSearchParams();
+    if (params.query?.trim()) searchParams.set("query", params.query.trim());
+    params.domains?.forEach((d) => searchParams.append("domain", d));
+    params.tags?.forEach((t) => searchParams.append("tag", t));
+    if (params.yearFrom !== undefined) searchParams.set("year_from", String(params.yearFrom));
+    if (params.yearTo !== undefined) searchParams.set("year_to", String(params.yearTo));
+    if (params.minCitations !== undefined && params.minCitations > 0) {
+      searchParams.set("min_citations", String(params.minCitations));
     }
-    
-    const response = await axiosInstance.get('/papers', { params });
-    return response.data;
+    if (params.sortBy) searchParams.set("sort_by", params.sortBy);
+    if (params.limit !== undefined) searchParams.set("limit", String(params.limit));
+    if (params.offset !== undefined) searchParams.set("offset", String(params.offset));
+
+    const { data } = await apiClient.get<PaperSearchResponse>(`/papers?${searchParams.toString()}`);
+    return data;
   },
 
-  getPaperById: async (id: string) => {
-    const response = await axiosInstance.get(`/papers/${id}`);
-    return response.data;
+  getTopicsCatalog: async (): Promise<TopicsCatalogResponse> => {
+    const { data } = await apiClient.get<TopicsCatalogResponse>("/papers/topics");
+    return data;
   },
 
-  getTrendingPapers: async () => {
-    const response = await axiosInstance.get('/papers/trending');
-    return response.data;
-  },
-  
-  getSavedPapers: async () => {
-    try {
-      const userId = localStorage.getItem('user_id');
-      if (!userId) {
-        throw new Error('User not authenticated');
-      }
-      const response = await axiosInstance.get(`/users/${userId}/bookmarks`);
-      return response.data;
-    } catch (error) {
-      console.error('Failed to get saved papers:', error);
-      throw error;
-    }
+  getTrending: async (limit = 12, domain?: string): Promise<PaperSummary[]> => {
+    const { data } = await apiClient.get<PaperSummary[]>("/papers/trending", {
+      params: { limit, ...(domain ? { domain } : {}) },
+    });
+    return data;
   },
 
-  toggleBookmark: async (paperId: string) => {
-    try {
-      const response = await axiosInstance.post(`/papers/${paperId}/bookmark`);
-      return response.data;
-    } catch (error) {
-      console.error('Failed to toggle bookmark:', error);
-      throw error;
-    }
+  getRecommendations: async (limit = 12): Promise<RecommendationResponse> => {
+    const { data } = await apiClient.get<RecommendationResponse>("/papers/recommend", {
+      params: { limit },
+    });
+    return data;
   },
-  
-  // New method to save mock paper data
-  saveMockPaper: async (paperData: any) => {
-    try {
-      const response = await axiosInstance.post(`/papers/save-mock-paper`, paperData);
-      return response.data;
-    } catch (error) {
-      console.error('Failed to save mock paper:', error);
-      throw error;
-    }
+
+  getStations: async (papersPerStation = 3): Promise<ResearchStationsResponse> => {
+    const { data } = await apiClient.get<ResearchStationsResponse>("/papers/stations", {
+      params: { papers_per_station: papersPerStation },
+    });
+    return data;
   },
-  
-  downloadPaper: async (paperId: string) => {
-    try {
-      const userId = localStorage.getItem('user_id');
-      if (!userId) {
-        throw new Error('User not authenticated');
-      }
-      
-      // First get the download info
-      const response = await axiosInstance.post(`/papers/${paperId}/download`);
-      
-      // Return the download URL and filename
-      return {
-        download_url: response.data.download_url || `${API_URL}/papers/${paperId}/pdf`,
-        filename: response.data.filename || `paper-${paperId}.pdf`
-      };
-    } catch (error) {
-      console.error('Failed to download paper:', error);
-      throw error;
-    }
-  }
+
+  getById: async (paperId: string): Promise<PaperSummary> => {
+    const { data } = await apiClient.get<PaperSummary>(`/papers/${encodeURIComponent(paperId)}`);
+    return data;
+  },
+
+  getSimilar: async (paperId: string, limit = 6): Promise<SimilarPapersResponse> => {
+    const { data } = await apiClient.get<SimilarPapersResponse>(
+      `/papers/${encodeURIComponent(paperId)}/similar`,
+      { params: { limit } }
+    );
+    return data;
+  },
+
+  toggleBookmark: async (paperId: string): Promise<BookmarkToggleResponse> => {
+    const { data } = await apiClient.post<BookmarkToggleResponse>(
+      `/papers/${encodeURIComponent(paperId)}/bookmark`
+    );
+    return data;
+  },
+
+  openPdf: async (paperId: string): Promise<{ paper_id: string; url: string; is_pdf: boolean }> => {
+    const { data } = await apiClient.post<{ paper_id: string; url: string; is_pdf: boolean }>(
+      `/papers/${encodeURIComponent(paperId)}/events/pdf-open`
+    );
+    return data;
+  },
+
+  getGenome: async (paperId: string): Promise<PaperGenomeResponse> => {
+    const { data } = await apiClient.get<PaperGenomeResponse>(
+      `/papers/${encodeURIComponent(paperId)}/genome`
+    );
+    return data;
+  },
+
+  enhanceGenome: async (paperId: string): Promise<PaperGenomeResponse> => {
+    const { data } = await apiClient.post<PaperGenomeResponse>(
+      `/papers/${encodeURIComponent(paperId)}/genome/enhance`
+    );
+    return data;
+  },
 };
 
-// Analytics API
+export const graphAPI = {
+  getLandscape: async (params?: {
+    min_degree?: number;
+    min_citations?: number;
+    giant_component_only?: boolean;
+    domain?: string;
+    community_id?: number;
+    max_nodes?: number;
+  }): Promise<GraphLandscapeResponse> => {
+    const { data } = await apiClient.get<GraphLandscapeResponse>("/graph/landscape", { params });
+    return data;
+  },
+
+  getPaperCitations: async (paperId: string, depth: 1 | 2 = 1): Promise<EgoGraphResponse> => {
+    const { data } = await apiClient.get<EgoGraphResponse>(
+      `/graph/paper/${encodeURIComponent(paperId)}/citations`,
+      { params: { depth } }
+    );
+    return data;
+  },
+
+  getPaperCoauthors: async (paperId: string): Promise<EgoGraphResponse> => {
+    const { data } = await apiClient.get<EgoGraphResponse>(
+      `/graph/paper/${encodeURIComponent(paperId)}/coauthors`
+    );
+    return data;
+  },
+};
+
 export const analyticsAPI = {
-  getTopicTrends: async (timeframe: 'week' | 'month' | 'quarter' | 'year') => {
-    const response = await axiosInstance.get(`/analytics/topics`, { params: { timeframe } });
-    return response.data;
+  getTopicTrends: async (): Promise<DomainTrendItem[]> => {
+    const { data } = await apiClient.get<DomainTrendItem[]>("/analytics/topic-trends");
+    return data;
   },
 
-  getCitationGrowth: async () => {
-    const response = await axiosInstance.get('/analytics/citations');
-    return response.data;
+  getCitationGrowth: async (years = 10): Promise<CitationGrowthPoint[]> => {
+    const { data } = await apiClient.get<CitationGrowthPoint[]>("/analytics/citation-growth", {
+      params: { years },
+    });
+    return data;
   },
 
-  getResearchActivity: async (timeframe: 'week' | 'month' | 'quarter' | 'year') => {
-    const response = await axiosInstance.get(`/analytics/activity`, { params: { timeframe } });
-    return response.data;
+  getResearchActivity: async (
+    timeframe: "week" | "month" | "year",
+    mode: "user" | "corpus" = "user"
+  ): Promise<ResearchActivityResponse> => {
+    const { data } = await apiClient.get<ResearchActivityResponse>("/analytics/research-activity", {
+      params: { timeframe, mode },
+    });
+    return data;
   },
 };
 
-// User profiles API
-export const profileAPI = {
-  getUserProfile: async (userId: string) => {
-    try {
-      const response = await axiosInstance.get(`/users/${userId}`);
-      return response.data;
-    } catch (error) {
-      console.error('Error fetching user profile:', error);
-      throw error;
-    }
+export const notificationsAPI = {
+  list: async (): Promise<NotificationsResponse> => {
+    const { data } = await apiClient.get<NotificationsResponse>("/notifications");
+    return data;
   },
-  
-  // Add methods for papers related to users
-  getResearcherPapers: async (userId: string) => {
-    const response = await axiosInstance.get(`/users/${userId}/papers`);
-    return response.data;
+
+  markRead: async (notificationId: number): Promise<NotificationItem> => {
+    const { data } = await apiClient.patch<NotificationItem>(
+      `/notifications/${notificationId}/read`
+    );
+    return data;
   },
-  
-  getUserSavedPapers: async (userId: string) => {
-    const response = await axiosInstance.get(`/users/${userId}/bookmarks`);
-    return response.data;
-  },
-  
-  updateProfile: async (userId: string, profileData: any) => {
-    try {
-      const response = await axiosInstance.put(`/users/${userId}`, profileData);
-      return response.data;
-    } catch (error) {
-      console.error('Error updating profile:', error);
-      throw error;
-    }
+
+  markAllRead: async (): Promise<{ updated: number }> => {
+    const { data } = await apiClient.patch<{ updated: number }>("/notifications/read-all");
+    return data;
   },
 };
 
-// Fallback to mock data when API fails (for development)
-import { mockApi } from './mockData';
+export const syncAPI = {
+  triggerOpenAlex: async (payload: {
+    query: string;
+    domain?: string;
+    limit?: number;
+  }): Promise<SyncJobResponse> => {
+    const { data } = await apiClient.post<SyncJobResponse>("/sync/openalex", payload);
+    return data;
+  },
 
-// Helper to handle API calls with fallback to mock data
-export const callWithFallback = async (apiCall: () => Promise<any>, mockCall: () => Promise<any>) => {
-  try {
-    return await apiCall();
-  } catch (error) {
-    console.warn('API call failed, using mock data', error);
-    return mockCall();
-  }
+  getJob: async (jobId: string): Promise<SyncJobResponse> => {
+    const { data } = await apiClient.get<SyncJobResponse>(`/sync/jobs/${encodeURIComponent(jobId)}`);
+    return data;
+  },
+
+  listJobs: async (): Promise<SyncJobResponse[]> => {
+    const { data } = await apiClient.get<SyncJobResponse[]>("/sync/jobs");
+    return data;
+  },
 };

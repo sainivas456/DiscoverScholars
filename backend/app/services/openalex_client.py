@@ -236,14 +236,29 @@ def _headers() -> dict[str, str]:
     }
 
 
+def _should_retry(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.TransportError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (429, 500, 502, 503, 504)
+    return False
+
+
 @retry(
     retry=retry_if_exception_type((httpx.HTTPStatusError, httpx.TransportError)),
     stop=stop_after_attempt(4),
     wait=wait_exponential(multiplier=1.0, min=1.0, max=12.0),
     reraise=True,
 )
-def _get_json(client: httpx.Client, url: str, params: dict[str, Any]) -> dict[str, Any]:
+def _get_json_retryable(client: httpx.Client, url: str, params: dict[str, Any]) -> dict[str, Any]:
     resp = client.get(url, params=params, headers=_headers(), timeout=30.0)
+    if resp.status_code in (429, 500, 502, 503, 504):
+        resp.raise_for_status()
+    return resp
+
+
+def _get_json(client: httpx.Client, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    resp = _get_json_retryable(client, url, params)
     resp.raise_for_status()
     return resp.json()
 
@@ -255,11 +270,11 @@ def fetch_openalex_works(
     sort: str = "cited_by_count:desc",
     require_abstract: bool = True,
 ) -> list[dict[str, Any]]:
-    """Fetch works from OpenAlex REST API with pagination and polite-pool headers."""
+    """Fetch works from OpenAlex REST API using page-based pagination with polite-pool headers."""
     settings = get_settings()
     results: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    cursor = "*"
+    page = 1
 
     filter_parts = ["type:article|preprint|review", "from_publication_date:2005-01-01"]
     if require_abstract:
@@ -267,17 +282,29 @@ def fetch_openalex_works(
     filter_expr = ",".join(filter_parts)
 
     with httpx.Client() as client:
-        while len(results) < limit and cursor:
-            per_page = min(200, max(25, limit - len(results)))
+        while len(results) < limit and page <= 10:
+            per_page = min(200, max(50, limit - len(results)))
             params: dict[str, Any] = {
                 "search": query,
                 "filter": filter_expr,
                 "sort": sort,
                 "per-page": per_page,
-                "cursor": cursor,
+                "page": page,
                 "mailto": settings.openalex_mailto,
             }
-            data = _get_json(client, f"{OPENALEX_BASE}/works", params)
+            try:
+                data = _get_json(client, f"{OPENALEX_BASE}/works", params)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (401, 403) and page > 1:
+                    logger.info(
+                        "OpenAlex pagination limited at page %d (%s); returning %d collected works.",
+                        page,
+                        exc.response.status_code,
+                        len(results),
+                    )
+                    break
+                raise
+
             raw_items = data.get("results") or []
             if not raw_items:
                 break
@@ -293,7 +320,9 @@ def fetch_openalex_works(
                 if len(results) >= limit:
                     break
 
-            cursor = (data.get("meta") or {}).get("next_cursor")
+            if len(raw_items) < per_page:
+                break
+            page += 1
 
     return results
 

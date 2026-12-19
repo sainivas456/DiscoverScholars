@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.db.session import check_database_health
-from app.routers import auth, users
+from app.routers import analytics, auth, graph, notifications, papers, sync, users
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,6 +66,11 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(users.router, prefix="/api/v1/users", tags=["Users"])
+app.include_router(papers.router, prefix="/api/v1/papers", tags=["Papers & Recommendations"])
+app.include_router(graph.router, prefix="/api/v1/graph", tags=["Citation & Collaboration Graphs"])
+app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
+app.include_router(notifications.router, prefix="/api/v1/notifications", tags=["Research Updates"])
+app.include_router(sync.router, prefix="/api/v1/sync", tags=["OpenAlex Sync"])
 
 
 @app.get("/")
