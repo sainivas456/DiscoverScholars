@@ -121,6 +121,8 @@ export function extractApiError(error: unknown, fallback = "Something went wrong
   return fallback;
 }
 
+let bootRefreshPromise: Promise<AuthTokenResponse> | null = null;
+
 export const authAPI = {
   signup: async (payload: {
     name: string;
@@ -142,9 +144,18 @@ export const authAPI = {
   },
 
   refresh: async (): Promise<AuthTokenResponse> => {
-    const { data } = await apiClient.post<AuthTokenResponse>("/auth/refresh", {});
-    setAccessToken(data.access_token);
-    return data;
+    if (!bootRefreshPromise) {
+      bootRefreshPromise = apiClient
+        .post<AuthTokenResponse>("/auth/refresh", {})
+        .then((res) => {
+          setAccessToken(res.data.access_token);
+          return res.data;
+        })
+        .finally(() => {
+          bootRefreshPromise = null;
+        });
+    }
+    return bootRefreshPromise;
   },
 
   logout: async (): Promise<void> => {

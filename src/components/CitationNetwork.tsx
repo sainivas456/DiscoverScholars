@@ -97,13 +97,13 @@ export const CitationNetwork: React.FC<CitationNetworkProps> = ({
         d3
           .forceLink<SimNode, SimLink>(simLinks)
           .id((d) => d.id)
-          .distance(mode === "citations" ? 95 : 75)
+          .distance(mode === "citations" ? 120 : 90)
       )
-      .force("charge", d3.forceManyBody().strength(-240))
+      .force("charge", d3.forceManyBody().strength(-340))
       .force("center", d3.forceCenter(width / 2, height / 2))
       .force(
         "collision",
-        d3.forceCollide<SimNode>().radius((d) => d.size + 8)
+        d3.forceCollide<SimNode>().radius((d) => d.size + 20)
       );
 
     const link = g
@@ -152,16 +152,31 @@ export const CitationNetwork: React.FC<CitationNetworkProps> = ({
         }
       });
 
+    const topNeighborIds = new Set(
+      simNodes
+        .filter((d) => d.type !== "center" && d.type !== "author")
+        .sort((a, b) => (b.citations ?? 0) - (a.citations ?? 0))
+        .slice(0, simNodes.length <= 12 ? 12 : 6)
+        .map((d) => d.id)
+    );
+
+    const labeledNodes = simNodes.filter(
+      (d) => d.type === "center" || d.type === "author" || topNeighborIds.has(d.id)
+    );
+
     const label = g
       .append("g")
       .selectAll("text")
-      .data(simNodes.filter((d) => d.type === "center" || d.type === "author" || simNodes.length <= 18))
+      .data(labeledNodes)
       .join("text")
-      .text((d) => (d.label.length > 26 ? `${d.label.slice(0, 26)}…` : d.label))
+      .text((d) => (d.label.length > 24 ? `${d.label.slice(0, 24)}…` : d.label))
       .attr("font-size", (d) => (d.type === "center" ? "11px" : "9.5px"))
       .attr("font-weight", (d) => (d.type === "center" || d.type === "author" ? "600" : "400"))
       .attr("fill", "#1e293b")
-      .attr("dx", (d) => d.size + 4)
+      .attr("stroke", "#ffffff")
+      .attr("stroke-width", 3)
+      .attr("paint-order", "stroke")
+      .attr("dx", (d) => d.size + 5)
       .attr("dy", 3)
       .style("pointer-events", "none");
 

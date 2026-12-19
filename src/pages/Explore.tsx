@@ -137,9 +137,13 @@ const Explore: React.FC = () => {
 
     graphRef.current = graph;
 
+    let observer: ResizeObserver | null = null;
+    let rafId: number | null = null;
+
     try {
       setWebglError(null);
-      const renderer = new Sigma(graph, containerRef.current, {
+      const containerEl = containerRef.current;
+      const renderer = new Sigma(graph, containerEl, {
         settings: {
           renderEdgeLabels: false,
           labelDensity: 0.08,
@@ -158,6 +162,21 @@ const Explore: React.FC = () => {
       });
 
       sigmaRef.current = renderer;
+
+      rafId = window.requestAnimationFrame(() => {
+        renderer.resize();
+        renderer.refresh();
+      });
+
+      if (typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(() => {
+          if (sigmaRef.current) {
+            sigmaRef.current.resize();
+            sigmaRef.current.refresh();
+          }
+        });
+        observer.observe(containerEl);
+      }
     } catch (err) {
       setWebglError(
         err instanceof Error
@@ -167,6 +186,8 @@ const Explore: React.FC = () => {
     }
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (observer) observer.disconnect();
       if (sigmaRef.current) {
         sigmaRef.current.kill();
         sigmaRef.current = null;

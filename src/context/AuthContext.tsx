@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { authAPI, extractApiError, registerUnauthorizedHandler, setAccessToken } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
@@ -45,7 +45,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
-  const bootedRef = useRef(false);
   const queryClient = useQueryClient();
 
   const clearSessionState = useCallback(() => {
@@ -59,11 +58,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => registerUnauthorizedHandler(null);
   }, [clearSessionState]);
 
-  // Single silent refresh on application boot (reads HttpOnly refresh cookie)
+  // Silent refresh on application boot (StrictMode-safe)
   useEffect(() => {
-    if (bootedRef.current) return;
-    bootedRef.current = true;
-
     let cancelled = false;
     authAPI
       .refresh()

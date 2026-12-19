@@ -1,167 +1,100 @@
+# DiscoverScholars v1.0
 
-# DiscoverScholars Backend
+**DiscoverScholars** is a local-first, Docker-ready AI research discovery platform built for Master's/PhD students, researchers, and science enthusiasts. It unifies **PostgreSQL + `pgvector` hybrid semantic search**, **bookmark-driven recommendations**, **dynamic Paper Genome ("Research DNA") analysis**, **on-demand OpenAlex sync**, and **interactive WebGL citation & co-authorship graph exploration** — with **zero mock data**.
 
-This is the backend for the DiscoverScholars application, a platform for discovering and exploring academic papers.
+---
 
-## Project Structure
+## Core Capabilities
 
-```
-backend/
-├── alembic/                  # Database migrations
-├── app/
-│   ├── db/                   # Database models and connection
-│   ├── routers/              # API routes
-│   ├── schemas/              # Pydantic schemas
-│   ├── services/             # Business logic services
-│   └── main.py               # FastAPI application
-├── models/                   # ML models and data
-├── notebooks/                # Jupyter notebooks for data processing
-├── scripts/                  # Utility scripts
-├── tests/                    # Tests
-├── create_tables.py          # Create database tables
-├── db.sql                    # SQL schema
-├── init_db.py                # Initialize database
-├── setup_backend.py          # Setup script
-└── requirements.txt          # Python dependencies
-```
+1. **Hybrid Semantic Search & Bookmark-Driven Recommendations**
+   - Encodes titles, abstracts, domains, and concepts with `sentence-transformers/all-MiniLM-L6-v2` (384-dim, Apple Silicon MPS / CUDA / CPU) into PostgreSQL `pgvector` HNSW cosine indexes, combined with PostgreSQL full-text search (`tsvector`).
+   - User taste profiles blend bookmarked paper vectors (`0.7`) with selected Research Stations and Focus Tags (`0.3`) to continuously re-rank recommendations and Dashboard stations.
+2. **Two-Tier Interactive Citation & Co-authorship Graphs (Replacing Desktop Gephi)**
+   - **Global Citation Landscape (`/explore`):** WebGL-rendered (`Sigma.js` + `Graphology`) full-corpus citation map with precomputed ForceAtlas2 coordinates, Louvain modularity clusters, Giant Component toggle, degree filter, domain/community coloring, and live network stats (Modularity `Q`, Homophily, Avg Degree, Clustering).
+   - **Paper Ego-Network & Co-authorship Explorer (`/paper/:id`):** Interactive 1–2 hop directed citation ego-networks and author collaboration graphs with click-to-navigate paper nodes.
+3. **Hybrid Dynamic Paper Genome ("Research DNA")**
+   - **Layer 1 (Local NLP — Always On, Zero Cost):** Scores every paper across 4 pillars (**Methodology, Applications, Evaluation, Innovation**) via semantic alignment against an 8-domain research taxonomy (`backend/ml/taxonomy.yaml`) plus grounded extractive synthesis.
+   - **Layer 2 (Optional On-Demand LLM Synthesis):** Pluggable provider (`LLM_PROVIDER=gemini|openai|ollama`) upgrades any paper's genome into bespoke JSON + synthesis and caches it permanently in Postgres (`paper_genomes`).
+4. **Live OpenAlex Sync, Real Analytics & Researcher Author Linking**
+   - Seed fresh multi-domain papers across all 8 canonical domains via CLI (`make ingest`) or pull new topics anytime directly from the **OpenAlex Sync** modal in the top bar.
+   - Real SQL corpus trends, real daily `user_events` / corpus publication activity heatmap, DB-backed Station Digest & Trending Updates, and optional OpenAlex Author ID claiming (syncs real `h_index`, citations, and authored works without OAuth).
 
-## Setup Instructions
+---
 
-### Prerequisites
+## Architecture & Docs
 
-- Python 3.8+
-- PostgreSQL 12+
-- pip
+- [Product Requirements Document (PRD)](docs/PRD.md)
+- [Architecture Decision Records (ADRs 001–006) & API Contract](docs/ADRs.md)
+- [Original Prototype Reverse-Engineering Audit](docs/reverse_engineering_report.md)
 
-### 1. Clone the repository
+### ML Evaluation Benchmark (8-Domain OpenAlex Seed Corpus)
 
-```bash
-git clone https://github.com/yourusername/discoverscholars.git
-cd discoverscholars/backend
-```
+Evaluated via `make evaluate` against real held-out in-corpus citation references (`n = 250` papers, `1,943` papers / `6,335` directed citation edges, Louvain modularity `Q = 0.667`, domain homophily `54.7%`):
 
-### 2. Set up environment variables
+| Metric | `k = 1` | `k = 5` | `k = 10` |
+| :--- | :---: | :---: | :---: |
+| **Precision@K** | `0.336` | `0.207` | `0.168` |
+| **Recall@K** | `0.056` | `0.161` | `0.248` |
+| **NDCG@K** | `0.336` | `0.256` | `0.262` |
+| **`pgvector` HNSW Latency** | **p50:** `4.46 ms` | **p95:** `5.32 ms` | — |
 
-Create a `.env` file in the backend directory with the following variables:
+---
 
-```
-DATABASE_URL=postgresql://username:password@localhost:5432/discoverdb
-JWT_SECRET_KEY=your_secret_key
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-MODELS_DIR=models
-```
+## Quickstart
 
-Replace `username` and `password` with your PostgreSQL credentials.
-
-### 3. Install dependencies
+### Option A — Full Docker Compose Stack
 
 ```bash
-pip install -r requirements.txt
+cp .env.example .env
+# Edit .env to set a strong JWT_SECRET_KEY (e.g. `openssl rand -hex 32`)
+docker compose up --build -d
+
+# Ingest the 8-domain OpenAlex corpus, embeddings, genomes, and graph layout:
+docker compose exec backend python -m ml.pipeline --per-domain 300
 ```
 
-### 4. Initialize the database and load data
+Open **http://localhost:8080** (API docs at **http://localhost:8000/docs**).
 
-Run the setup script to initialize the database, create tables, and load data:
+### Option B — Hybrid Local Development (Recommended on Apple Silicon macOS)
+
+Uses native Python 3.12 (`uv`) for Apple Silicon MPS embedding acceleration alongside PostgreSQL + `pgvector` (via Homebrew or Docker `make dev-db`):
 
 ```bash
-python setup_backend.py
+# 1. Copy environment config
+cp .env.example .env
+
+# 2. Start PostgreSQL + pgvector (Docker OR Homebrew postgresql@18 + pgvector)
+make dev-db
+# Or with Homebrew: brew services start postgresql@18 && createdb discoverscholars
+
+# 3. Install Python 3.12 backend deps & Node frontend deps
+make setup-py
+npm install
+
+# 4. Run Alembic migrations & seed the 8-domain OpenAlex corpus
+make migrate
+make ingest PER_DOMAIN=300
+
+# 5. Start backend (port 8000) and frontend (port 8080) in two terminals
+make dev-api
+make dev-web
 ```
 
-This script will:
-- Install required packages
-- Initialize the database with the schema from `db.sql`
-- Create tables using SQLAlchemy models
-- Ingest data from model files into the database
-- Verify the setup
+### Enabling Optional AI Paper Genome Synthesis
 
-If you want to run specific steps only, use these arguments:
+Update `.env` and restart the backend:
+
+- **Google Gemini:** `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-2.5-flash`
+- **OpenAI:** `LLM_PROVIDER=openai`, `OPENAI_API_KEY=...`, `OPENAI_MODEL=gpt-4o-mini`
+- **Local Ollama (100% offline):** `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://localhost:11434/v1`, `OLLAMA_MODEL=llama3.2`
+
+---
+
+## Testing & Quality Gates
 
 ```bash
-# Skip installing requirements
-python setup_backend.py --skip-requirements
-
-# Skip database initialization
-python setup_backend.py --skip-db-init
-
-# Skip table creation
-python setup_backend.py --skip-tables
-
-# Skip data ingestion
-python setup_backend.py --skip-data
-
-# Only verify setup
-python setup_backend.py --verify-only
+make test-backend   # pytest unit + Postgres/pgvector API integration tests
+make test-frontend  # Vitest component tests
+make lint           # ruff check + tsc --noEmit (strict) + eslint
+make evaluate       # offline Precision@K / Recall@K / NDCG@K & latency report
 ```
-
-### 5. Start the server
-
-```bash
-cd ..  # Go back to the repository root
-uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Or use the provided run script:
-
-```bash
-bash backend/run.sh
-```
-
-## API Documentation
-
-Once the server is running, you can access the API documentation at:
-
-- Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs)
-- ReDoc: [http://localhost:8000/redoc](http://localhost:8000/redoc)
-
-## API Routes
-
-The backend provides the following API routes:
-
-- **Authentication**
-  - POST `/api/auth/signup`: Register a new user
-  - POST `/api/auth/login`: Log in a user
-  - GET `/api/auth/user`: Get current user info
-
-- **Papers**
-  - GET `/api/papers`: Search for papers
-  - GET `/api/papers/{paper_id}`: Get paper details
-  - POST `/api/papers/{paper_id}/bookmark`: Bookmark/unbookmark a paper
-  - GET `/api/papers/similar/{paper_id}`: Get similar papers
-  - GET `/api/papers/recommend`: Get personalized paper recommendations
-
-- **Users**
-  - GET `/api/users/{user_id}`: Get user profile
-  - PUT `/api/users/{user_id}`: Update user profile
-  - GET `/api/users/{user_id}/bookmarks`: Get user's bookmarked papers
-
-- **Analytics**
-  - GET `/api/analytics/topic-trends`: Get topic trends
-  - GET `/api/analytics/citation-growth`: Get citation growth over time
-  - GET `/api/analytics/research-activity`: Get research activity data
-
-- **Graph**
-  - GET `/api/graph/citation`: Get citation graph data
-  - GET `/api/graph/coauthorship`: Get co-authorship graph data
-
-## Testing
-
-Run tests with:
-
-```bash
-pytest
-```
-
-## Notebooks
-
-The `notebooks/` directory contains Jupyter notebooks for data processing, model training, and analysis:
-
-1. `Data_Extraction.ipynb`: Extract data from sources like OpenAlex, ArXiv, etc.
-2. `Feature_Extraction.ipynb`: Extract features from paper text
-3. `Graph_Construction.ipynb`: Build citation and co-authorship graphs
-4. `Graph_Embeddings.ipynb`: Generate embeddings for authors using Node2Vec
-5. `Recommendation_Engine.ipynb`: Build and evaluate recommendation models
-6. `Seacrh_and_Similarity.ipynb`: Implement search and similarity functionality
-7. `Model_Visualization.ipynb`: Visualize graphs and embeddings
-
-Run these notebooks to regenerate model files if needed.
