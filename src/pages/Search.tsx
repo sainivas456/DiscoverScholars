@@ -1,256 +1,290 @@
-
-import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
-import { Header } from '@/components/Header';
-import { SearchPapers } from '@/components/SearchPapers';
-import { ResearchCard } from '@/components/ResearchCard';
-import { 
-  Select, 
-  SelectContent, 
-  SelectItem, 
-  SelectTrigger, 
-  SelectValue 
-} from '@/components/ui/select';
+import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { RefreshCw, Sparkles } from "lucide-react";
+import { Header } from "@/components/Header";
+import { SearchPapers } from "@/components/SearchPapers";
+import { ResearchCard } from "@/components/ResearchCard";
+import { OpenAlexSyncDialog } from "@/components/OpenAlexSyncDialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Checkbox } from '@/components/ui/checkbox';
-import { usePapers, PaperFilters } from '@/hooks/usePapers';
-import { Slider } from '@/components/ui/slider';
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Slider } from "@/components/ui/slider";
+import { Badge } from "@/components/ui/badge";
+import { useBookmarks, usePapersSearch } from "@/hooks/usePapers";
+import { CANONICAL_DOMAINS } from "@/types/api";
 
 const CURRENT_YEAR = new Date().getFullYear();
-const MIN_YEAR = 2000;
+const MIN_YEAR = 2005;
+const PAGE_SIZE = 20;
 
-const Search = () => {
-  const location = useLocation();
-  const queryParams = new URLSearchParams(location.search);
-  const initialQuery = queryParams.get('q') || "";
+const Search: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialQuery = searchParams.get("q") || "";
+  const initialDomain = searchParams.get("domain");
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
-  const [filters, setFilters] = useState<PaperFilters>({
-    query: initialQuery,
-    topics: [],
-    yearRange: [MIN_YEAR, CURRENT_YEAR],
-    sortBy: 'relevance',
-  });
-  const [debouncedFilters, setDebouncedFilters] = useState(filters);
-  const { papers, bookmarks, toggleBookmark, isLoading } = usePapers(debouncedFilters);
+  const [selectedDomains, setSelectedDomains] = useState<string[]>(
+    initialDomain ? [initialDomain] : []
+  );
+  const [yearRange, setYearRange] = useState<[number, number]>([MIN_YEAR, CURRENT_YEAR]);
+  const [sortBy, setSortBy] = useState<"relevance" | "date" | "citations">("relevance");
+  const [offset, setOffset] = useState(0);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
+  const [syncOpen, setSyncOpen] = useState(false);
 
-  // Popular topics for filtering
-  const topicOptions = [
-    "Machine Learning", 
-    "Artificial Intelligence", 
-    "Quantum Computing", 
-    "Bioinformatics", 
-    "Climate Science", 
-    "Neuroscience"
-  ];
+  const { bookmarkedIds, toggleBookmark } = useBookmarks();
 
-  // Debounce search queries and filters
+  // Keep state synchronized when URL query params change (e.g. clicking Browse <Station>)
   useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedFilters({
-        ...filters,
-        query: searchQuery
-      });
+    const q = searchParams.get("q") || "";
+    const dom = searchParams.get("domain");
+    setSearchQuery(q);
+    setDebouncedQuery(q);
+    if (dom) {
+      setSelectedDomains([dom]);
+    }
+    setOffset(0);
+  }, [searchParams]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+      setOffset(0);
     }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
-    return () => {
-      clearTimeout(handler);
-    };
-  }, [searchQuery, filters]);
+  const searchResult = usePapersSearch({
+    query: debouncedQuery || undefined,
+    domains: selectedDomains.length > 0 ? selectedDomains : undefined,
+    yearFrom: yearRange[0],
+    yearTo: yearRange[1],
+    sortBy,
+    limit: PAGE_SIZE,
+    offset,
+  });
 
-  // Update search query when URL changes
-  useEffect(() => {
-    const query = queryParams.get('q') || "";
-    setSearchQuery(query);
-    setFilters(prev => ({
-      ...prev,
-      query
-    }));
-  }, [location.search]);
-
-  const handleSearch = (query: string) => {
-    setSearchQuery(query);
+  const handleDomainToggle = (domain: string) => {
+    setOffset(0);
+    setSelectedDomains((prev) =>
+      prev.includes(domain) ? prev.filter((d) => d !== domain) : [...prev, domain]
+    );
   };
 
-  const handleTopicToggle = (topic: string) => {
-    setFilters(prev => {
-      const currentTopics = prev.topics || [];
-      return {
-        ...prev,
-        topics: currentTopics.includes(topic)
-          ? currentTopics.filter(t => t !== topic)
-          : [...currentTopics, topic]
-      };
-    });
+  const resetFilters = () => {
+    setSelectedDomains([]);
+    setYearRange([MIN_YEAR, CURRENT_YEAR]);
+    setSortBy("relevance");
+    setOffset(0);
+    setSearchParams(searchQuery.trim() ? { q: searchQuery.trim() } : {});
   };
 
-  const handleYearRangeChange = (values: number[]) => {
-    setFilters(prev => ({
-      ...prev,
-      yearRange: [values[0], values[1]]
-    }));
-  };
-
-  const handleSortChange = (value: string) => {
-    setFilters(prev => ({
-      ...prev,
-      sortBy: value as 'relevance' | 'date' | 'citations'
-    }));
-  };
-
-  const handleToggleSave = (paper: any) => {
-    // Pass the entire paper object instead of just the ID
-    // This way we can save mock papers to the database
-    toggleBookmark.mutate(paper);
-  };
-
-  const renderSearchResults = () => {
-    if (isLoading) {
-      return Array.from({ length: 3 }).map((_, index) => (
-        <div key={index} className="space-y-3">
-          <Skeleton className="h-[200px] w-full rounded-lg" />
-        </div>
-      ));
-    }
-
-    if (papers.data?.length === 0) {
-      return (
-        <div className="text-center py-8">
-          <h3 className="text-lg font-medium mb-2">No results found</h3>
-          <p className="text-muted-foreground">Try adjusting your search or filters</p>
-        </div>
-      );
-    }
-
-    return papers.data?.map((paper) => (
-      <ResearchCard 
-        key={paper.id}
-        {...paper}
-        isSaved={bookmarks.data?.includes(paper.id)}
-        onToggleSave={() => handleToggleSave(paper)}
-      />
-    ));
-  };
+  const data = searchResult.data;
+  const total = data?.total ?? 0;
+  const items = data?.items ?? [];
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-gray-50">
       <Header />
       <main className="container pt-24 pb-12">
         <div className="flex flex-col md:flex-row gap-8">
-          {/* Left sidebar - Filters */}
-          <div className="md:w-64 flex-shrink-0 space-y-6">
-            <div>
-              <h2 className="font-semibold mb-3">Filters</h2>
-              <Accordion type="multiple" defaultValue={["topics", "years"]}>
-                <AccordionItem value="topics">
-                  <AccordionTrigger className="text-sm">Research Topics</AccordionTrigger>
+          {/* Left Filter Sidebar */}
+          <aside className="md:w-64 shrink-0 space-y-5">
+            <div className="bg-white rounded-xl border p-4 shadow-sm">
+              <h2 className="font-semibold text-sm mb-2">Filters</h2>
+              <Accordion type="multiple" defaultValue={["domains", "years"]}>
+                <AccordionItem value="domains">
+                  <AccordionTrigger className="text-sm">Research Domains</AccordionTrigger>
                   <AccordionContent>
-                    <div className="space-y-2">
-                      {topicOptions.map(topic => (
-                        <div key={topic} className="flex items-center space-x-2">
-                          <Checkbox 
-                            id={`topic-${topic}`}
-                            checked={(filters.topics || []).includes(topic)}
-                            onCheckedChange={() => handleTopicToggle(topic)}
+                    <div className="space-y-2.5 pt-1">
+                      {CANONICAL_DOMAINS.map((domain) => (
+                        <div key={domain} className="flex items-center space-x-2">
+                          <Checkbox
+                            id={`domain-${domain}`}
+                            checked={selectedDomains.includes(domain)}
+                            onCheckedChange={() => handleDomainToggle(domain)}
                           />
-                          <label 
-                            htmlFor={`topic-${topic}`}
-                            className="text-sm cursor-pointer"
+                          <label
+                            htmlFor={`domain-${domain}`}
+                            className="text-xs cursor-pointer leading-tight"
                           >
-                            {topic}
+                            {domain}
                           </label>
                         </div>
                       ))}
                     </div>
                   </AccordionContent>
                 </AccordionItem>
-                
+
                 <AccordionItem value="years">
-                  <AccordionTrigger className="text-sm">Year Range</AccordionTrigger>
+                  <AccordionTrigger className="text-sm">Publication Year</AccordionTrigger>
                   <AccordionContent>
-                    <div className="px-1 py-4">
+                    <div className="px-1 py-3">
                       <Slider
-                        defaultValue={[MIN_YEAR, CURRENT_YEAR]}
                         min={MIN_YEAR}
                         max={CURRENT_YEAR}
                         step={1}
-                        value={filters.yearRange}
-                        onValueChange={handleYearRangeChange}
-                        className="mb-6"
+                        value={yearRange}
+                        onValueChange={(vals) => {
+                          setYearRange([vals[0] ?? MIN_YEAR, vals[1] ?? CURRENT_YEAR]);
+                          setOffset(0);
+                        }}
+                        className="mb-4"
                       />
-                      <div className="flex justify-between text-xs text-muted-foreground">
-                        <span>{filters.yearRange?.[0]}</span>
-                        <span>{filters.yearRange?.[1]}</span>
+                      <div className="flex justify-between text-xs text-muted-foreground font-mono">
+                        <span>{yearRange[0]}</span>
+                        <span>{yearRange[1]}</span>
                       </div>
                     </div>
                   </AccordionContent>
                 </AccordionItem>
               </Accordion>
-              
-              <div className="mt-6">
-                <Button 
-                  variant="outline" 
-                  size="sm" 
-                  className="w-full"
-                  onClick={() => setFilters({
-                    query: searchQuery,
-                    topics: [],
-                    yearRange: [MIN_YEAR, CURRENT_YEAR],
-                    sortBy: 'relevance',
-                  })}
-                >
-                  Reset Filters
-                </Button>
-              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full mt-4"
+                onClick={resetFilters}
+              >
+                Reset Filters
+              </Button>
             </div>
-          </div>
-          
-          {/* Main content */}
-          <div className="flex-1 space-y-8">
-            {/* Search and Sort */}
-            <div className="flex flex-col md:flex-row gap-4 items-center">
+          </aside>
+
+          {/* Main Results Column */}
+          <div className="flex-1 space-y-6">
+            <div className="flex flex-col md:flex-row gap-3 items-center">
               <div className="flex-1 w-full">
-                <SearchPapers 
-                  onSearch={handleSearch}
-                  placeholder="Search by title, author, or keywords..."
+                <SearchPapers
+                  onSearch={(q) => setSearchQuery(q)}
+                  placeholder="Semantic search by concept, method, or research question..."
                   initialValue={searchQuery}
                 />
               </div>
-              <div className="w-full md:w-48">
-                <Select value={filters.sortBy} onValueChange={handleSortChange}>
+              <div className="w-full md:w-44">
+                <Select
+                  value={sortBy}
+                  onValueChange={(v) => {
+                    setSortBy(v as "relevance" | "date" | "citations");
+                    setOffset(0);
+                  }}
+                >
                   <SelectTrigger>
                     <SelectValue placeholder="Sort by" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="relevance">Relevance</SelectItem>
-                    <SelectItem value="date">Most Recent</SelectItem>
                     <SelectItem value="citations">Most Cited</SelectItem>
+                    <SelectItem value="date">Most Recent</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
-            
-            {/* Results count */}
-            <div className="text-sm text-muted-foreground">
-              {!isLoading && papers.data ? 
-                `${papers.data.length} ${papers.data.length === 1 ? 'result' : 'results'} found` : 
-                'Searching...'}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div className="flex items-center gap-2 text-muted-foreground">
+                {searchResult.isLoading ? (
+                  <span>Searching pgvector index...</span>
+                ) : (
+                  <>
+                    <span>
+                      Showing <strong>{items.length}</strong> of{" "}
+                      <strong>{total.toLocaleString()}</strong> papers
+                    </span>
+                    {data?.search_mode === "hybrid_semantic" && (
+                      <Badge variant="secondary" className="text-xs gap-1">
+                        <Sparkles className="w-3 h-3 text-indigo-600" />
+                        Hybrid Semantic + Full-Text
+                      </Badge>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                onClick={() => setSyncOpen(true)}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Fetch more from OpenAlex
+              </Button>
             </div>
-            
-            {/* Search Results */}
-            <div className="space-y-6">
-              {renderSearchResults()}
+
+            <div className="space-y-4">
+              {searchResult.isLoading ? (
+                Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-44 w-full rounded-xl" />
+                ))
+              ) : items.length === 0 ? (
+                <div className="rounded-xl border bg-white p-10 text-center space-y-3">
+                  <h3 className="text-lg font-medium">No matching papers in local corpus</h3>
+                  <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                    Try adjusting filters or import fresh papers directly from OpenAlex for{" "}
+                    {debouncedQuery ? `"${debouncedQuery}"` : "this domain"}.
+                  </p>
+                  <Button size="sm" onClick={() => setSyncOpen(true)} className="gap-1.5">
+                    <RefreshCw className="w-3.5 h-3.5" /> Sync from OpenAlex
+                  </Button>
+                </div>
+              ) : (
+                items.map((paper) => (
+                  <ResearchCard
+                    key={paper.id}
+                    paper={paper}
+                    isSaved={bookmarkedIds.has(paper.id) || paper.is_bookmarked}
+                    onToggleSave={(pid) => toggleBookmark.mutate(pid)}
+                  />
+                ))
+              )}
             </div>
+
+            {total > PAGE_SIZE && (
+              <div className="flex items-center justify-between pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={offset === 0}
+                  onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                >
+                  Previous
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Page {Math.floor(offset / PAGE_SIZE) + 1} of {Math.ceil(total / PAGE_SIZE)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={offset + PAGE_SIZE >= total}
+                  onClick={() => setOffset(offset + PAGE_SIZE)}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       </main>
+
+      <OpenAlexSyncDialog
+        open={syncOpen}
+        onOpenChange={setSyncOpen}
+        defaultQuery={debouncedQuery || selectedDomains[0] || ""}
+      />
     </div>
   );
 };

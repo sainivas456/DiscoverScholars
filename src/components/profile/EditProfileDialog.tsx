@@ -1,12 +1,4 @@
-
-import React from 'react';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useToast } from '@/hooks/use-toast';
-import { useProfile } from '@/hooks/useProfile';
-import { profileAPI } from '@/services/api';
-
+import React, { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -14,202 +6,157 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { CANONICAL_DOMAINS, type UserProfile } from "@/types/api";
 
 interface EditProfileDialogProps {
-  userId: string;
-  userData: {
+  profile: UserProfile;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  isSaving: boolean;
+  onSave: (payload: {
     name: string;
-    title: string;
-    institution: string;
-    interests: string[];
-  };
-  trigger?: React.ReactNode;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  onProfileUpdated: () => void;
+    title?: string;
+    institution?: string;
+    stations: string[];
+    focus_tags: string[];
+  }) => Promise<void>;
 }
 
-// Create a schema for form validation
-const formSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters"),
-  title: z.string().optional(),
-  institution: z.string().optional(),
-  interests: z.string().optional(),
-});
-
-export function EditProfileDialog({
-  userId,
-  userData,
-  trigger,
+export const EditProfileDialog: React.FC<EditProfileDialogProps> = ({
+  profile,
   open,
   onOpenChange,
-  onProfileUpdated
-}: EditProfileDialogProps) {
-  const { toast } = useToast();
-  const [isSubmitting, setIsSubmitting] = React.useState(false);
-  
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      name: userData.name || "",
-      title: userData.title || "",
-      institution: userData.institution || "",
-      interests: userData.interests?.join(", ") || "",
-    },
-  });
-  
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
-    try {
-      setIsSubmitting(true);
-      
-      // Convert comma-separated interests to array
-      const interestsArray = values.interests
-        ? values.interests.split(",").map(item => item.trim()).filter(Boolean)
-        : [];
-      
-      // Send update request to API
-      await profileAPI.updateProfile(userId, {
-        name: values.name,
-        title: values.title || undefined,
-        institution: values.institution || undefined,
-        interests: interestsArray,
-      });
-      
-      toast({
-        title: "Profile updated",
-        description: "Your profile has been successfully updated.",
-      });
-      
-      // Notify parent that profile was updated
-      onProfileUpdated();
-      
-      // Close dialog if controlled
-      if (onOpenChange) {
-        onOpenChange(false);
-      }
-    } catch (error) {
-      console.error("Failed to update profile:", error);
-      toast({
-        title: "Update failed",
-        description: "There was a problem updating your profile. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsSubmitting(false);
+  isSaving,
+  onSave,
+}) => {
+  const [name, setName] = useState(profile.name);
+  const [title, setTitle] = useState(profile.title ?? "");
+  const [institution, setInstitution] = useState(profile.institution ?? "");
+  const [stations, setStations] = useState<string[]>(profile.stations);
+  const [tagsText, setTagsText] = useState(profile.focus_tags.join(", "));
+
+  useEffect(() => {
+    if (open) {
+      setName(profile.name);
+      setTitle(profile.title ?? "");
+      setInstitution(profile.institution ?? "");
+      setStations(profile.stations);
+      setTagsText(profile.focus_tags.join(", "));
     }
+  }, [open, profile]);
+
+  const toggleStation = (domain: string) => {
+    setStations((prev) =>
+      prev.includes(domain) ? prev.filter((d) => d !== domain) : [...prev, domain]
+    );
   };
-  
-  const dialogContent = (
-    <DialogContent className="sm:max-w-[500px]">
-      <DialogHeader>
-        <DialogTitle>Edit Profile</DialogTitle>
-        <DialogDescription>
-          Update your profile information. Click save when you're done.
-        </DialogDescription>
-      </DialogHeader>
-      
-      <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 py-4">
-          <FormField
-            control={form.control}
-            name="name"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Name</FormLabel>
-                <FormControl>
-                  <Input {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          
-          <FormField
-            control={form.control}
-            name="title"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Title</FormLabel>
-                <FormControl>
-                  <Input {...field} placeholder="e.g., Professor, PhD Student, Researcher" />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          
-          <FormField
-            control={form.control}
-            name="institution"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Institution</FormLabel>
-                <FormControl>
-                  <Input {...field} placeholder="e.g., University, Research Center, Organization" />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          
-          <FormField
-            control={form.control}
-            name="interests"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Research Interests</FormLabel>
-                <FormControl>
-                  <Textarea 
-                    {...field} 
-                    placeholder="Enter interests separated by commas (e.g., Machine Learning, NLP, Data Science)" 
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const focusTags = tagsText
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    await onSave({
+      name: name.trim(),
+      title: title.trim() || undefined,
+      institution: institution.trim() || undefined,
+      stations: stations.length > 0 ? stations : profile.stations,
+      focus_tags: focusTags,
+    });
+    onOpenChange(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[540px] max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Edit Research Profile</DialogTitle>
+          <DialogDescription>
+            Update your identity, Dashboard Research Stations, and Focus Tags. Changes immediately
+            re-rank your stations and recommendations.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="profile-name">Name</Label>
+            <Input
+              id="profile-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              minLength={2}
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="profile-title">Role / Title</Label>
+              <Input
+                id="profile-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., PhD Student, Professor"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="profile-institution">Institution</Label>
+              <Input
+                id="profile-institution"
+                value={institution}
+                onChange={(e) => setInstitution(e.target.value)}
+                placeholder="e.g., MIT, Stanford"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Research Stations (Dashboard Feeds)</Label>
+            <div className="grid grid-cols-2 gap-2 rounded-lg border p-3 bg-muted/20">
+              {CANONICAL_DOMAINS.map((domain) => (
+                <label
+                  key={domain}
+                  className="flex items-center space-x-2 text-sm cursor-pointer"
+                >
+                  <Checkbox
+                    checked={stations.includes(domain)}
+                    onCheckedChange={() => toggleStation(domain)}
                   />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          
+                  <span>{domain}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="profile-tags">Focus Tags (comma-separated)</Label>
+            <Textarea
+              id="profile-tags"
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              placeholder="e.g., Transformers, Graph Neural Networks, Quantum Error Correction"
+              rows={3}
+            />
+          </div>
+
           <DialogFooter>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Saving..." : "Save changes"}
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isSaving}>
+              {isSaving ? "Saving..." : "Save Changes"}
             </Button>
           </DialogFooter>
         </form>
-      </Form>
-    </DialogContent>
-  );
-  
-  // Return different versions based on whether dialog is controlled or not
-  if (trigger) {
-    return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogTrigger asChild>
-          {trigger}
-        </DialogTrigger>
-        {dialogContent}
-      </Dialog>
-    );
-  }
-  
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline">Edit Profile</Button>
-      </DialogTrigger>
-      {dialogContent}
+      </DialogContent>
     </Dialog>
   );
-}
+};

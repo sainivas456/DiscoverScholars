@@ -1,80 +1,104 @@
-
-import React from 'react';
-import { Link } from 'react-router-dom';
-import { Card, CardContent, CardFooter } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Bookmark, BookmarkCheck } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import React from "react";
+import { Link } from "react-router-dom";
+import { Bookmark, BookmarkCheck, Sparkles } from "lucide-react";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import type { PaperSummary } from "@/types/api";
 
 interface ResearchCardProps {
-  id: string;
-  title: string;
-  authors: string[];
-  abstract: string;
-  year: number;
-  citations: number;
-  topics?: string[];
+  paper: PaperSummary;
   isSaved?: boolean;
-  onToggleSave?: () => void;
+  onToggleSave?: (paperId: string) => void;
 }
 
-export const ResearchCard = ({ 
-  id,
-  title,
-  authors,
-  abstract,
-  year,
-  citations,
-  topics = [],
-  isSaved = false,
-  onToggleSave
-}: ResearchCardProps) => {
-  // Truncate abstract for display
-  const truncatedAbstract = abstract.length > 280 
-    ? abstract.substring(0, 280) + '...' 
-    : abstract;
-  
+export const ResearchCard: React.FC<ResearchCardProps> = ({
+  paper,
+  isSaved,
+  onToggleSave,
+}) => {
+  const saved = isSaved ?? paper.is_bookmarked;
+  const abstract = paper.abstract || "No abstract available.";
+  const truncatedAbstract =
+    abstract.length > 280 ? `${abstract.substring(0, 280)}...` : abstract;
+
   return (
-    <Card>
+    <Card className="hover:shadow-md transition-shadow">
       <CardContent className="p-6">
         <div className="flex justify-between items-start gap-4">
-          <div>
-            <Link to={`/paper/${id}`} className="hover:underline">
-              <h3 className="text-xl font-semibold mb-2">{title}</h3>
-            </Link>
-            <p className="text-sm mb-3">
-              {authors.slice(0, 3).join(', ')}
-              {authors.length > 3 ? ' et al.' : ''}
-            </p>
-            <p className="text-muted-foreground mb-4">{truncatedAbstract}</p>
-            <div className="flex flex-wrap gap-2 mb-4">
-              {topics.slice(0, 3).map((topic, index) => (
-                <Badge key={index} variant="outline" className="text-xs">
-                  {topic}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <Badge variant="secondary" className="text-xs">
+                {paper.primary_domain}
+              </Badge>
+              {paper.venue && (
+                <span className="text-xs text-muted-foreground truncate max-w-[260px]">
+                  {paper.venue}
+                </span>
+              )}
+              {paper.relevance_score !== null && paper.relevance_score !== undefined && (
+                <Badge
+                  variant="outline"
+                  className="text-xs text-indigo-700 border-indigo-200 bg-indigo-50/70"
+                >
+                  <Sparkles className="w-3 h-3 mr-1" />
+                  {Math.round(paper.relevance_score * 100)}% match
                 </Badge>
-              ))}
+              )}
             </div>
-            <div className="flex items-center text-sm text-muted-foreground">
-              <span className="mr-4">Year: {year}</span>
-              <span>Citations: {citations}</span>
+
+            <Link to={`/paper/${encodeURIComponent(paper.id)}`} className="hover:underline">
+              <h3 className="text-lg font-semibold mb-1.5 leading-snug">{paper.title}</h3>
+            </Link>
+
+            <p className="text-sm text-gray-700 mb-3">
+              {paper.authors.length > 0
+                ? `${paper.authors.slice(0, 4).join(", ")}${paper.authors.length > 4 ? " et al." : ""}`
+                : "Authors unavailable"}
+            </p>
+
+            <p className="text-sm text-muted-foreground mb-4 leading-relaxed">
+              {truncatedAbstract}
+            </p>
+
+            {paper.topics.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-3">
+                {paper.topics.slice(0, 4).map((topic) => (
+                  <Badge key={topic} variant="outline" className="text-xs font-normal">
+                    {topic}
+                  </Badge>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center gap-4 text-xs text-muted-foreground">
+              <span>Year: {paper.year}</span>
+              <span>Citations: {paper.citations.toLocaleString()}</span>
+              {paper.pdf_url && <span className="text-green-700 font-medium">Open Access PDF</span>}
             </div>
           </div>
+
           {onToggleSave && (
-            <Button 
-              variant="ghost" 
+            <Button
+              variant="ghost"
               size="icon"
-              onClick={onToggleSave}
-              aria-label={isSaved ? "Remove from bookmarks" : "Add to bookmarks"}
+              onClick={() => onToggleSave(paper.id)}
+              aria-label={saved ? "Remove from bookmarks" : "Add to bookmarks"}
+              className="shrink-0"
             >
-              {isSaved ? <BookmarkCheck className="h-5 w-5" /> : <Bookmark className="h-5 w-5" />}
+              {saved ? (
+                <BookmarkCheck className="h-5 w-5 text-primary" />
+              ) : (
+                <Bookmark className="h-5 w-5" />
+              )}
             </Button>
           )}
         </div>
       </CardContent>
-      <CardFooter className="px-6 py-4 border-t">
-        <Link to={`/paper/${id}`} className="w-full">
-          <Button variant="outline" className="w-full">
-            Read More
+      <CardFooter className="px-6 py-3 border-t bg-muted/20">
+        <Link to={`/paper/${encodeURIComponent(paper.id)}`} className="w-full">
+          <Button variant="outline" size="sm" className="w-full">
+            Inspect Paper Genome & Citation Network
           </Button>
         </Link>
       </CardFooter>

@@ -1,40 +1,42 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { analyticsAPI } from "@/services/api";
 
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { mockApi } from '@/services/mockData';
+export type TimeRange = "week" | "month" | "year";
+export type ActivityMode = "user" | "corpus";
 
-// Update to include 'week' option
-export type TimeRange = 'week' | 'month' | 'quarter' | 'year';
-
-export const useAnalytics = () => {
-  const [timeRange, setTimeRange] = useState<TimeRange>('month');
+export function useAnalytics() {
+  const [timeRange, setTimeRange] = useState<TimeRange>("month");
+  const [activityMode, setActivityMode] = useState<ActivityMode>("corpus");
 
   const topicTrends = useQuery({
-    queryKey: ['topicTrends', timeRange],
-    queryFn: () => mockApi.getTopicTrends(timeRange),
+    queryKey: ["topicTrends"],
+    queryFn: () => analyticsAPI.getTopicTrends(),
+    staleTime: 5 * 60_000,
   });
 
   const citationGrowth = useQuery({
-    queryKey: ['citationGrowth'],
-    queryFn: () => mockApi.getCitationGrowth(),
+    queryKey: ["citationGrowth"],
+    queryFn: () => analyticsAPI.getCitationGrowth(10),
+    staleTime: 5 * 60_000,
   });
 
   const researchActivity = useQuery({
-    queryKey: ['researchActivity', timeRange],
-    queryFn: () => mockApi.getResearchActivity(timeRange),
+    queryKey: ["researchActivity", timeRange, activityMode],
+    queryFn: () => analyticsAPI.getResearchActivity(timeRange, activityMode),
+    staleTime: 60_000,
   });
-
-  const changeTimeRange = (range: TimeRange) => {
-    setTimeRange(range);
-  };
 
   return {
     topicTrends,
     citationGrowth,
     researchActivity,
     timeRange,
-    changeTimeRange,
-    isLoading: topicTrends.isLoading || citationGrowth.isLoading || researchActivity.isLoading,
+    setTimeRange,
+    activityMode,
+    setActivityMode,
+    isLoading:
+      topicTrends.isLoading || citationGrowth.isLoading || researchActivity.isLoading,
     isError: topicTrends.isError || citationGrowth.isError || researchActivity.isError,
   };
-};
+}

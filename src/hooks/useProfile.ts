@@ -1,125 +1,89 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { extractApiError, usersAPI } from "@/services/api";
+import { useAuth } from "@/hooks/useAuth";
+import { toast } from "@/hooks/use-toast";
 
-import { useQuery } from '@tanstack/react-query';
-import { mockApi } from '@/services/mockData';
-import { profileAPI, callWithFallback } from '@/services/api';
-import { toast } from '@/hooks/use-toast';
+export function useProfile() {
+  const { isAuthenticated, setUser } = useAuth();
+  const queryClient = useQueryClient();
 
-export const useProfile = (userId: string) => {
   const profileQuery = useQuery({
-    queryKey: ['profile', userId],
-    queryFn: async () => callWithFallback(
-      async () => await profileAPI.getUserProfile(userId),
-      async () => await mockApi.getUserProfile(userId)
-    ),
-    enabled: !!userId,
-    retry: 2,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    meta: {
-      onError: (error: Error) => {
-        console.error('Error fetching profile:', error);
-        toast({
-          title: 'Error loading profile',
-          description: 'Unable to load profile data. Using default profile.',
-          variant: 'destructive',
-        });
-      }
-    }
+    queryKey: ["profile"],
+    queryFn: () => usersAPI.getProfile(),
+    enabled: isAuthenticated,
+    staleTime: 60_000,
   });
 
-  // Add a new query to get papers based on user type with improved error handling
-  const papersQuery = useQuery({
-    queryKey: ['papers', userId, profileQuery.data?.userType],
-    queryFn: async () => {
-      if (!profileQuery.data) return [];
-      
-      try {
-        // For researchers, get authored papers from all papers
-        if (profileQuery.data.userType === 'researcher') {
-          // Try real API with fallback to mock
-          return callWithFallback(
-            async () => {
-              const allPapers = await profileAPI.getResearcherPapers(userId);
-              return allPapers;
-            },
-            async () => {
-              const allPapers = await mockApi.getPapers();
-              // If we have paper IDs in the profile, use them to filter
-              if (profileQuery.data.papers && profileQuery.data.papers.length > 0) {
-                return profileQuery.data.papers
-                  .map(paperId => allPapers.find(paper => paper.id === paperId))
-                  .filter(paper => paper !== undefined);
-              }
-              // Otherwise return some default papers for the researcher
-              return allPapers.slice(0, 3);
-            }
-          );
-        }
-        // For general users, get saved papers
-        else if (profileQuery.data.userType === 'general') {
-          return callWithFallback(
-            async () => await profileAPI.getUserSavedPapers(userId),
-            async () => await mockApi.getSavedPapers(userId)
-          );
-        }
-      } catch (error) {
-        console.error('Error fetching papers:', error);
-        // Return empty array on error
-        return [];
-      }
-      
-      return [];
+  const bookmarksQuery = useQuery({
+    queryKey: ["bookmarks"],
+    queryFn: () => usersAPI.getBookmarks(),
+    enabled: isAuthenticated,
+    staleTime: 60_000,
+  });
+
+  const authoredPapersQuery = useQuery({
+    queryKey: ["authoredPapers", profileQuery.data?.openalex_author_id],
+    queryFn: () => usersAPI.getAuthoredPapers(),
+    enabled: isAuthenticated && Boolean(profileQuery.data?.openalex_author_id),
+    staleTime: 2 * 60_000,
+  });
+
+  const updateProfile = useMutation({
+    mutationFn: (payload: {
+      name?: string;
+      title?: string;
+      institution?: string;
+      stations?: string[];
+      focus_tags?: string[];
+    }) => usersAPI.updateProfile(payload),
+    onSuccess: (updated) => {
+      setUser(updated);
+      queryClient.setQueryData(["profile"], updated);
+      queryClient.invalidateQueries({ queryKey: ["stations"] });
+      queryClient.invalidateQueries({ queryKey: ["recommendations"] });
+      queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      toast({
+        title: "Profile updated",
+        description: "Your research stations and focus tags have been saved.",
+      });
     },
-    enabled: !!profileQuery.data && !profileQuery.isError,
-    retry: 1,
-    meta: {
-      onError: (error: Error) => {
-        console.error('Error fetching papers:', error);
-        toast({
-          title: 'Error loading papers',
-          description: 'Unable to load paper data. Please try again later.',
-          variant: 'destructive',
-        });
-      }
-    }
+    onError: (err) => {
+      toast({
+        title: "Profile update failed",
+        description: extractApiError(err),
+        variant: "destructive",
+      });
+    },
   });
 
-  // Create a default profile if not found
-  const createDefaultProfile = () => {
-    return {
-      id: userId,
-      name: "New User",
-      email: "user@example.com",
-      title: "Research Enthusiast",
-      institution: "DiscoverScholars",
-      userType: "general" as const,
-      joinDate: new Date().toISOString().split('T')[0],
-      interests: ["Machine Learning", "Data Science"],
-      saved_papers_count: 0,
-      papers: [],
-      papersList: [] // Add this for consistency
-    };
-  };
-
-  // Ensure consistent data structure regardless of source
-  const data = profileQuery.isError ? createDefaultProfile() : 
-    profileQuery.data ? {
-      ...profileQuery.data,
-      // Normalize data structure based on user type
-      papers: profileQuery.data.papers || [],
-      papersList: papersQuery.data || [],
-      // Different user types have different data structures
-      saved_papers_count: profileQuery.data.userType === 'researcher' 
-        ? 0  // Researchers don't have saved papers count
-        : ('savedPapers' in profileQuery.data 
-            ? profileQuery.data.savedPapers?.length || 0 
-            : (profileQuery.data as any).saved_papers_count || 0)
-    } : null;
+  const linkOpenAlexAuthor = useMutation({
+    mutationFn: (authorId: string) => usersAPI.linkOpenAlexAuthor(authorId),
+    onSuccess: (updated) => {
+      setUser(updated);
+      queryClient.setQueryData(["profile"], updated);
+      queryClient.invalidateQueries({ queryKey: ["authoredPapers"] });
+      toast({
+        title: "OpenAlex Author Linked",
+        description: "Synced your real citation stats and publications from OpenAlex.",
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Author link failed",
+        description: extractApiError(err),
+        variant: "destructive",
+      });
+    },
+  });
 
   return {
-    data,
-    isLoading: profileQuery.isLoading || (profileQuery.data && papersQuery.isLoading),
+    profile: profileQuery.data ?? null,
+    bookmarks: bookmarksQuery.data ?? [],
+    authoredPapers: authoredPapersQuery.data ?? [],
+    isLoading: profileQuery.isLoading || bookmarksQuery.isLoading,
     isError: profileQuery.isError,
     refetchProfile: profileQuery.refetch,
-    refetchPapers: papersQuery.refetch,
+    updateProfile,
+    linkOpenAlexAuthor,
   };
-};
+}

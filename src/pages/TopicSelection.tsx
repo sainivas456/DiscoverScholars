@@ -1,166 +1,208 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ArrowRight, Check, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import { useTopicsCatalog } from "@/hooks/usePapers";
 
-import React, { useState, useEffect } from 'react';
-import { Header } from '@/components/Header';
-import { Button } from '@/components/ui/button';
-import { ArrowRight, Check } from 'lucide-react';
-import { Card } from '@/components/ui/card';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@/hooks/useAuth';
-import { toast } from '@/hooks/use-toast';
-
-const topics = [
-  {
-    id: 'ml',
-    title: 'Machine Learning',
-    icon: '🧠',
-    description: 'Algorithms and statistical models that computer systems use to perform tasks without explicit instructions.'
-  },
-  {
-    id: 'quantum',
-    title: 'Quantum Computing',
-    icon: '⚛️',
-    description: 'Computing using quantum-mechanical phenomena, such as superposition and entanglement.'
-  },
-  {
-    id: 'bio',
-    title: 'Bioinformatics',
-    icon: '🧬',
-    description: 'Science of collecting and analyzing complex biological data such as genetic codes.'
-  },
-  {
-    id: 'neuro',
-    title: 'Neuroscience',
-    icon: '🔬',
-    description: 'Scientific study of the nervous system and brain function.'
-  },
-  {
-    id: 'climate',
-    title: 'Climate Science',
-    icon: '🌍',
-    description: 'Study of climate, scientifically defined as weather conditions averaged over a period of time.'
-  },
-  {
-    id: 'ai',
-    title: 'Artificial Intelligence',
-    icon: '🤖',
-    description: 'Intelligence demonstrated by machines, as opposed to natural intelligence displayed by humans.'
-  }
-];
-
-const TopicSelection = () => {
-  const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
+const TopicSelection: React.FC = () => {
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [customTag, setCustomTag] = useState("");
   const navigate = useNavigate();
-  const { isAuthenticated, hasSelectedTopics, hasCompletedOnboarding, setTopicsSelected, isLoading } = useAuth();
-  
-  // Redirect logic based on authentication and onboarding status
+  const { user, hasCompletedOnboarding, hasSelectedTopics, updateOnboarding, isSubmitting } =
+    useAuth();
+  const { data: catalog, isLoading } = useTopicsCatalog();
+
   useEffect(() => {
-    if (!isLoading) {
-      if (!isAuthenticated) {
-        navigate('/auth');
-      } else if (!hasCompletedOnboarding) {
-        navigate('/onboarding');
-      } else if (hasSelectedTopics) {
-        navigate('/dashboard');
-      }
+    if (!hasCompletedOnboarding) {
+      navigate("/onboarding", { replace: true });
+    } else if (hasSelectedTopics) {
+      navigate("/dashboard", { replace: true });
     }
-  }, [isAuthenticated, hasCompletedOnboarding, hasSelectedTopics, navigate, isLoading]);
-  
-  const handleTopicToggle = (topicId: string) => {
-    setSelectedTopics(prev => 
-      prev.includes(topicId) 
-        ? prev.filter(id => id !== topicId) 
-        : [...prev, topicId]
+  }, [hasCompletedOnboarding, hasSelectedTopics, navigate]);
+
+  const userStations = useMemo(() => user?.stations ?? [], [user]);
+
+  const stationGroups = useMemo(() => {
+    const all = catalog?.domains ?? [];
+    if (userStations.length === 0) return all;
+    const filtered = all.filter((d) => userStations.includes(d.domain));
+    return filtered.length > 0 ? filtered : all;
+  }, [catalog, userStations]);
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
     );
   };
-  
-  const handleContinue = () => {
-    if (selectedTopics.length < 1) {
+
+  const addCustomTag = () => {
+    const cleaned = customTag.trim();
+    if (!cleaned) return;
+    if (!selectedTags.includes(cleaned)) {
+      setSelectedTags((prev) => [...prev, cleaned]);
+    }
+    setCustomTag("");
+  };
+
+  const handleFinish = async () => {
+    if (selectedTags.length < 1) {
       toast({
-        title: "Selection required",
-        description: "Please select at least one topic to continue",
+        title: "Pick at least one focus tag",
+        description: "Focus tags steer your semantic recommendations and station rankings.",
         variant: "destructive",
       });
       return;
     }
-    
-    // Save selected topics to backend
-    setTopicsSelected(selectedTopics);
-    
-    // Show toast and navigate to dashboard
-    toast({
-      title: "Topics saved",
-      description: "Your research interests have been saved",
+
+    await updateOnboarding({
+      focus_tags: selectedTags,
+      has_completed_onboarding: true,
+      has_selected_topics: true,
     });
-    
-    // Navigate to dashboard
-    navigate('/dashboard');
+    toast({
+      title: "Workspace personalized",
+      description: `Saved ${selectedTags.length} focus tags to tune your recommendations.`,
+    });
+    navigate("/dashboard", { replace: true });
   };
-  
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-16 h-16 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="mt-4 text-muted-foreground">Loading your profile...</p>
-        </div>
-      </div>
-    );
-  }
-  
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      <Header />
-      
-      <main className="container pt-24 pb-16">
-        <div className="max-w-4xl mx-auto">
-          <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold gradient-text mb-4">Select Your Research Interests</h1>
-            <p className="text-lg text-muted-foreground">
-              Choose topics that interest you to personalize your research experience
-            </p>
+    <div className="min-h-screen bg-gray-50 py-12 px-4">
+      <div className="container max-w-4xl">
+        <div className="w-full mb-8">
+          <div className="h-2 w-full bg-gray-200 rounded-full overflow-hidden">
+            <div className="h-2 bg-gradient-to-r from-[#9b87f5] to-[#1EAEDB] w-full transition-all" />
           </div>
-          
-          <div className="grid md:grid-cols-2 gap-4 mb-8">
-            {topics.map(topic => (
-              <Card 
-                key={topic.id}
-                className={`p-4 cursor-pointer transition-all glass ${
-                  selectedTopics.includes(topic.id) 
-                    ? 'border-primary bg-primary/5 shadow-md' 
-                    : 'hover:border-gray-300 hover:shadow-sm'
-                }`}
-                onClick={() => handleTopicToggle(topic.id)}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="text-3xl">{topic.icon}</div>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-medium text-lg">{topic.title}</h3>
-                      {selectedTopics.includes(topic.id) && (
-                        <span className="rounded-full bg-primary text-white p-1">
-                          <Check className="h-4 w-4" />
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-muted-foreground text-sm mt-1">{topic.description}</p>
-                  </div>
-                </div>
+          <div className="flex justify-between mt-2 text-xs text-muted-foreground font-medium">
+            <span>1. Welcome</span>
+            <span>2. Broad Research Stations</span>
+            <span className="text-primary">3. Focus Tags</span>
+          </div>
+        </div>
+
+        <div className="text-center mb-8">
+          <h1 className="text-3xl font-bold gradient-text mb-2">
+            Step 2: Pick Granular Focus Tags
+          </h1>
+          <p className="text-sm text-muted-foreground max-w-2xl mx-auto">
+            These real sub-topics are extracted from the OpenAlex papers inside your chosen
+            stations. Select at least 1 tag (you can edit them anytime in your Profile).
+          </p>
+        </div>
+
+        {isLoading ? (
+          <div className="py-16 text-center text-muted-foreground">Loading corpus tags...</div>
+        ) : (
+          <div className="space-y-5 mb-8">
+            {stationGroups.map((group) => (
+              <Card key={group.domain}>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center justify-between">
+                    <span>{group.domain}</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {group.paper_count} indexed papers
+                    </span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-wrap gap-2">
+                  {group.top_tags.length > 0 ? (
+                    group.top_tags.map((tag) => {
+                      const active = selectedTags.includes(tag);
+                      return (
+                        <button
+                          key={`${group.domain}-${tag}`}
+                          type="button"
+                          onClick={() => toggleTag(tag)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                            active
+                              ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                              : "bg-white hover:bg-muted/60 text-foreground border-gray-200"
+                          }`}
+                        >
+                          {active && <Check className="w-3.5 h-3.5" />}
+                          {tag}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => toggleTag(group.domain)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border ${
+                        selectedTags.includes(group.domain)
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-white border-gray-200"
+                      }`}
+                    >
+                      {group.domain}
+                    </button>
+                  )}
+                </CardContent>
               </Card>
             ))}
+
+            <Card>
+              <CardContent className="pt-5">
+                <p className="text-xs font-medium text-muted-foreground mb-2">
+                  Add a custom research keyword (optional)
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    value={customTag}
+                    onChange={(e) => setCustomTag(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomTag();
+                      }
+                    }}
+                    placeholder="e.g., Retrieval-Augmented Generation, Topological Qubits"
+                  />
+                  <Button type="button" variant="outline" onClick={addCustomTag}>
+                    Add Tag
+                  </Button>
+                </div>
+
+                {selectedTags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-4">
+                    <span className="text-xs text-muted-foreground mr-1 flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5 text-primary" /> Selected (
+                      {selectedTags.length}):
+                    </span>
+                    {selectedTags.map((tag) => (
+                      <Badge
+                        key={tag}
+                        variant="secondary"
+                        className="cursor-pointer text-xs"
+                        onClick={() => toggleTag(tag)}
+                      >
+                        {tag} ×
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </div>
-          
-          <div className="flex justify-center">
-            <Button 
-              size="lg"
-              onClick={handleContinue}
-              className="group bg-gradient-to-r from-[#9b87f5] to-[#1EAEDB] hover:opacity-90"
-            >
-              Continue to Dashboard 
-              <ArrowRight className="ml-2 group-hover:translate-x-1 transition-transform" />
-            </Button>
-          </div>
+        )}
+
+        <div className="flex justify-center">
+          <Button
+            size="lg"
+            onClick={handleFinish}
+            disabled={selectedTags.length < 1 || isSubmitting}
+            className="bg-gradient-to-r from-[#9b87f5] to-[#1EAEDB] hover:opacity-90 px-8"
+          >
+            {isSubmitting ? "Personalizing Workspace..." : "Launch Dashboard"}
+            <ArrowRight className="ml-2 w-4 h-4" />
+          </Button>
         </div>
-      </main>
+      </div>
     </div>
   );
 };

@@ -1,180 +1,193 @@
+import React, { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
+  Compass,
+  Dna,
+  ExternalLink,
+  FileText,
+  GitFork,
+  Users,
+} from "lucide-react";
+import { Header } from "@/components/Header";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ResearchCard } from "@/components/ResearchCard";
+import { PaperGenomeViz } from "@/components/PaperGenomeViz";
+import { CitationNetwork } from "@/components/CitationNetwork";
+import { useBookmarks } from "@/hooks/usePapers";
+import { extractApiError, graphAPI, papersAPI } from "@/services/api";
+import { toast } from "@/hooks/use-toast";
 
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Header } from '@/components/Header';
-import { Button } from '@/components/ui/button';
-import { ResearchCard } from '@/components/ResearchCard';
-import { PaperGenomeViz } from '@/components/PaperGenomeViz';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ArrowLeft, BookmarkCheck, Bookmark, Download, Link, Users } from 'lucide-react';
-import { usePapers } from '@/hooks/usePapers';
-import { toast } from '@/hooks/use-toast';
-import { mockApi } from '@/services/mockData';
-import { papersAPI, callWithFallback } from '@/services/api';
-
-const PaperDetails = () => {
-  const { id } = useParams();
+const PaperDetails: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [paper, setPaper] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [relatedPapers, setRelatedPapers] = useState<any[]>([]);
-  const { toggleBookmark, isBookmarked, downloadPaper, bookmarks } = usePapers();
-  
-  useEffect(() => {
-    const loadPaperDetails = async () => {
-      if (!id) return;
-      
-      setLoading(true);
-      try {
-        // Try to get the paper from the real API first, then fall back to mock data
-        const paperData = await callWithFallback(
-          () => papersAPI.getPaperById(id),
-          () => mockApi.getPaperById(id)
-        );
-        
-        if (paperData) {
-          setPaper(paperData);
-          
-          // Get related papers
-          try {
-            const related = await callWithFallback(
-              () => papersAPI.getPapers({ query: paperData.title.split(' ').slice(0, 3).join(' ') }),
-              () => mockApi.getPapers()
-            );
-            
-            // Filter out the current paper
-            const filteredRelated = related.filter((p: any) => p.id !== id).slice(0, 2);
-            setRelatedPapers(filteredRelated);
-          } catch (error) {
-            console.error("Failed to load related papers:", error);
-          }
-        } else {
-          toast({
-            title: "Paper not found",
-            description: "The requested paper could not be found.",
-            variant: "destructive",
-          });
-          navigate('/search');
-        }
-      } catch (error) {
-        console.error("Failed to load paper details:", error);
-        toast({
-          title: "Error loading paper",
-          description: "There was a problem loading the paper details. Please try again later.",
-          variant: "destructive",
-        });
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    loadPaperDetails();
-  }, [id, navigate]);
-  
-  const handleToggleSave = () => {
-    if (!paper) return;
-    
-    // Pass the entire paper object to ensure mock papers are saved correctly
-    toggleBookmark.mutate(paper);
-  };
-  
-  const handleBack = () => {
-    navigate(-1);
-  };
-  
-  const handleDownload = () => {
-    if (!id) return;
-    
-    toast({
-      title: "Downloading paper",
-      description: "Preparing your download, please wait...",
-    });
-    
-    downloadPaper.mutate(id);
-  };
-  
-  const handleRelatedPaperToggleSave = (relatedPaper: any) => {
-    // Pass the entire paper object to ensure mock papers are saved correctly
-    toggleBookmark.mutate(relatedPaper);
-  };
-  
-  // If still loading or no paper found
-  if (loading) {
+  const queryClient = useQueryClient();
+  const [citationDepth, setCitationDepth] = useState<1 | 2>(1);
+  const { bookmarkedIds, toggleBookmark, openPdf } = useBookmarks();
+
+  const paperId = id ?? "";
+
+  const paperQuery = useQuery({
+    queryKey: ["paper", paperId],
+    queryFn: () => papersAPI.getById(paperId),
+    enabled: Boolean(paperId),
+  });
+
+  const genomeQuery = useQuery({
+    queryKey: ["paperGenome", paperId],
+    queryFn: () => papersAPI.getGenome(paperId),
+    enabled: Boolean(paperId),
+  });
+
+  const similarQuery = useQuery({
+    queryKey: ["paperSimilar", paperId],
+    queryFn: () => papersAPI.getSimilar(paperId, 6),
+    enabled: Boolean(paperId),
+  });
+
+  const citationGraphQuery = useQuery({
+    queryKey: ["paperCitationsGraph", paperId, citationDepth],
+    queryFn: () => graphAPI.getPaperCitations(paperId, citationDepth),
+    enabled: Boolean(paperId),
+  });
+
+  const coauthorGraphQuery = useQuery({
+    queryKey: ["paperCoauthorsGraph", paperId],
+    queryFn: () => graphAPI.getPaperCoauthors(paperId),
+    enabled: Boolean(paperId),
+  });
+
+  const enhanceGenome = useMutation({
+    mutationFn: () => papersAPI.enhanceGenome(paperId),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["paperGenome", paperId], updated);
+      toast({
+        title: "Paper Genome enhanced",
+        description: `Synthesized with ${updated.model_name} and cached in PostgreSQL.`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "AI synthesis unavailable",
+        description: extractApiError(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  if (paperQuery.isLoading) {
     return (
       <div className="min-h-screen bg-gray-50">
         <Header />
         <main className="container pt-24 pb-16 flex items-center justify-center">
           <div className="text-center">
-            <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
-            <p>Loading paper details...</p>
+            <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4" />
+            <p className="text-sm text-muted-foreground">Loading paper & genome analysis...</p>
           </div>
         </main>
       </div>
     );
   }
-  
-  if (!paper) {
+
+  const paper = paperQuery.data;
+  if (paperQuery.isError || !paper) {
     return (
       <div className="min-h-screen bg-gray-50">
         <Header />
-        <main className="container pt-24 pb-16 flex items-center justify-center">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold mb-4">Paper Not Found</h2>
-            <p className="mb-6">The paper you're looking for doesn't exist or has been removed.</p>
-            <Button onClick={() => navigate('/search')}>Back to Search</Button>
-          </div>
+        <main className="container pt-24 pb-16 text-center">
+          <h2 className="text-2xl font-bold mb-3">Paper Not Found</h2>
+          <p className="text-muted-foreground mb-6">
+            This paper could not be found in your local DiscoverScholars database.
+          </p>
+          <Button onClick={() => navigate("/search")}>Back to Search</Button>
         </main>
       </div>
     );
   }
-  
-  // Determine if paper is saved
-  const isSaved = bookmarks.data?.includes(id || '');
-  
+
+  const isSaved = bookmarkedIds.has(paper.id) || paper.is_bookmarked;
+  const hasExternalSource = Boolean(paper.pdf_url || paper.landing_url || paper.doi);
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Header />
-      
+
       <main className="container pt-24 pb-16">
-        {/* Navigation */}
-        <div className="mb-8">
-          <Button variant="ghost" className="flex items-center gap-1" onClick={handleBack}>
-            <ArrowLeft className="w-4 h-4" /> Back to results
+        <div className="flex items-center justify-between mb-6">
+          <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="gap-1.5">
+            <ArrowLeft className="w-4 h-4" /> Back
           </Button>
+          <Link to="/explore">
+            <Button variant="outline" size="sm" className="gap-1.5">
+              <Compass className="w-4 h-4" /> Global Citation Map
+            </Button>
+          </Link>
         </div>
-        
-        {/* Paper header */}
-        <section className="bg-white rounded-xl shadow-sm p-6 mb-8">
-          <div className="flex justify-between items-start gap-4">
-            <div>
-              <h1 className="text-2xl font-bold mb-3">{paper.title}</h1>
-              <div className="flex flex-wrap gap-1 text-sm mb-2">
-                {paper.authors.map((author: string, index: number) => (
-                  <span key={index}>
-                    {author}{index < paper.authors.length - 1 ? ", " : ""} 
-                  </span>
-                ))}
+
+        {/* Paper Header */}
+        <section className="bg-white rounded-xl shadow-sm border p-6 mb-8">
+          <div className="flex flex-col md:flex-row justify-between items-start gap-4">
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <Badge>{paper.primary_domain}</Badge>
+                {paper.venue && (
+                  <Badge variant="outline" className="font-normal">
+                    {paper.venue}
+                  </Badge>
+                )}
+                <span className="text-xs font-mono text-muted-foreground">{paper.id}</span>
               </div>
-              <p className="text-sm text-muted-foreground">
-                {paper.year} • {paper.citations} citations
+
+              <h1 className="text-2xl font-bold mb-3 leading-snug">{paper.title}</h1>
+
+              <p className="text-sm text-gray-700 mb-2">
+                {paper.authors.length > 0 ? paper.authors.join(", ") : "Authors unavailable"}
               </p>
-              <div className="flex flex-wrap gap-2 mt-4">
-                {paper.topics && paper.topics.map((topic: string, index: number) => (
-                  <span 
-                    key={index}
-                    className="px-2 py-1 bg-primary/10 text-primary rounded-full text-xs"
-                  >
-                    {topic}
-                  </span>
-                ))}
-              </div>
+
+              <p className="text-sm text-muted-foreground">
+                {paper.year} • <strong>{paper.citations.toLocaleString()}</strong> citations
+                {paper.doi && (
+                  <>
+                    {" "}
+                    •{" "}
+                    <a
+                      href={`https://doi.org/${paper.doi}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-indigo-600 hover:underline"
+                    >
+                      DOI: {paper.doi}
+                    </a>
+                  </>
+                )}
+              </p>
+
+              {paper.topics.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-4">
+                  {paper.topics.map((topic) => (
+                    <Link
+                      key={topic}
+                      to={`/search?q=${encodeURIComponent(topic)}`}
+                      className="px-2.5 py-1 bg-primary/10 text-primary rounded-full text-xs hover:bg-primary/20 transition-colors"
+                    >
+                      {topic}
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <Button 
-                variant="outline" 
+
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant={isSaved ? "default" : "outline"}
                 size="sm"
-                onClick={handleToggleSave}
-                className="flex items-center gap-1"
+                onClick={() => toggleBookmark.mutate(paper.id)}
+                className="gap-1.5"
               >
                 {isSaved ? (
                   <>
@@ -186,68 +199,146 @@ const PaperDetails = () => {
                   </>
                 )}
               </Button>
-              <Button 
-                variant="outline" 
+              <Button
+                variant="outline"
                 size="sm"
-                className="flex items-center gap-1"
-                onClick={handleDownload}
-                disabled={downloadPaper.isPending}
+                className="gap-1.5"
+                onClick={() => openPdf.mutate(paper.id)}
+                disabled={!hasExternalSource || openPdf.isPending}
+                title={
+                  hasExternalSource
+                    ? paper.pdf_url
+                      ? "Open Open-Access PDF"
+                      : "Open publisher landing page"
+                    : "No open-access URL available"
+                }
               >
-                <Download className="w-4 h-4" /> PDF
+                {paper.pdf_url ? (
+                  <>
+                    <FileText className="w-4 h-4" /> Open PDF
+                  </>
+                ) : (
+                  <>
+                    <ExternalLink className="w-4 h-4" /> Source
+                  </>
+                )}
               </Button>
             </div>
           </div>
-          
-          <div className="mt-6">
-            <h2 className="text-lg font-medium mb-2">Abstract</h2>
-            <p className="text-muted-foreground">{paper.abstract}</p>
-          </div>
-        </section>
-        
-        {/* Paper genome visualization - always shown by default */}
-        <section className="bg-white rounded-xl shadow-sm p-6 mb-8">
-          <div className="mb-4">
-            <h2 className="text-lg font-medium mb-1">Paper Genome Analysis</h2>
-            <p className="text-sm text-muted-foreground">
-              Visual representation of the paper's research DNA
+
+          <div className="mt-6 pt-5 border-t">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+              Abstract
+            </h2>
+            <p className="text-sm text-gray-700 leading-relaxed">
+              {paper.abstract || "No abstract indexed for this paper."}
             </p>
           </div>
-          
+        </section>
+
+        {/* Genome & Graph Exploration Tabs */}
+        <section className="bg-white rounded-xl shadow-sm border p-6 mb-8">
+          <div className="mb-4">
+            <h2 className="text-lg font-semibold mb-1">Paper Intelligence & Graph Explorer</h2>
+            <p className="text-sm text-muted-foreground">
+              Explore this paper&apos;s dynamically computed Research DNA, directed citation
+              ego-network, and author collaboration neighborhood.
+            </p>
+          </div>
+
           <Tabs defaultValue="genome">
-            <TabsList>
-              <TabsTrigger value="genome">Paper Genome</TabsTrigger>
-              <TabsTrigger value="citations"><Link className="w-4 h-4 mr-2" />Citation Network</TabsTrigger>
-              <TabsTrigger value="authors"><Users className="w-4 h-4 mr-2" />Collaboration Network</TabsTrigger>
+            <TabsList className="mb-2">
+              <TabsTrigger value="genome" className="gap-1.5">
+                <Dna className="w-4 h-4" /> Paper Genome
+              </TabsTrigger>
+              <TabsTrigger value="citations" className="gap-1.5">
+                <GitFork className="w-4 h-4" /> Citation Ego-Network
+              </TabsTrigger>
+              <TabsTrigger value="authors" className="gap-1.5">
+                <Users className="w-4 h-4" /> Collaboration Network
+              </TabsTrigger>
             </TabsList>
-            <TabsContent value="genome" className="py-4">
-              <PaperGenomeViz />
+
+            <TabsContent value="genome" className="pt-3">
+              <PaperGenomeViz
+                genome={genomeQuery.data}
+                isLoading={genomeQuery.isLoading}
+                isEnhancing={enhanceGenome.isPending}
+                onEnhance={() => enhanceGenome.mutate()}
+              />
             </TabsContent>
-            <TabsContent value="citations" className="py-4">
-              <div className="h-64 flex items-center justify-center border rounded-md bg-gray-50">
-                <p className="text-muted-foreground">Citation network visualization will appear here</p>
+
+            <TabsContent value="citations" className="pt-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-muted-foreground">
+                  Directed citations linking this paper to other works in your corpus. Click any
+                  neighbor node to inspect it.
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={citationDepth === 1 ? "default" : "outline"}
+                    onClick={() => setCitationDepth(1)}
+                    className="h-7 text-xs"
+                  >
+                    1-Hop Ego
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={citationDepth === 2 ? "default" : "outline"}
+                    onClick={() => setCitationDepth(2)}
+                    className="h-7 text-xs"
+                  >
+                    2-Hop Neighborhood
+                  </Button>
+                </div>
               </div>
+              <CitationNetwork
+                graph={citationGraphQuery.data}
+                isLoading={citationGraphQuery.isLoading}
+                mode="citations"
+                onSelectPaper={(pid) => navigate(`/paper/${encodeURIComponent(pid)}`)}
+              />
             </TabsContent>
-            <TabsContent value="authors" className="py-4">
-              <div className="h-64 flex items-center justify-center border rounded-md bg-gray-50">
-                <p className="text-muted-foreground">Author collaboration network will appear here</p>
-              </div>
+
+            <TabsContent value="authors" className="pt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Co-authorship network derived from real shared publications in PostgreSQL. Thicker
+                edges represent repeated collaborations.
+              </p>
+              <CitationNetwork
+                graph={coauthorGraphQuery.data}
+                isLoading={coauthorGraphQuery.isLoading}
+                mode="coauthors"
+              />
             </TabsContent>
           </Tabs>
         </section>
-        
-        {/* Related papers */}
+
+        {/* Semantically Similar Papers (pgvector HNSW + citation boost) */}
         <section>
-          <h2 className="text-lg font-medium mb-6">Related Papers</h2>
-          <div className="grid gap-6">
-            {relatedPapers.map((paper) => (
-              <ResearchCard 
-                key={paper.id}
-                {...paper}
-                isSaved={bookmarks.data?.includes(paper.id)}
-                onToggleSave={() => handleRelatedPaperToggleSave(paper)}
-              />
-            ))}
+          <div className="mb-5">
+            <h2 className="text-lg font-semibold">Semantically Related Papers</h2>
+            <p className="text-xs text-muted-foreground">
+              Ranked via 384-dim pgvector cosine similarity with direct citation overlap boost.
+            </p>
           </div>
+          {similarQuery.isLoading ? (
+            <p className="text-sm text-muted-foreground">Finding nearest semantic neighbors...</p>
+          ) : (similarQuery.data?.papers.length ?? 0) === 0 ? (
+            <p className="text-sm text-muted-foreground">No related papers available yet.</p>
+          ) : (
+            <div className="grid md:grid-cols-2 gap-5">
+              {similarQuery.data?.papers.map((rel) => (
+                <ResearchCard
+                  key={rel.id}
+                  paper={rel}
+                  isSaved={bookmarkedIds.has(rel.id) || rel.is_bookmarked}
+                  onToggleSave={(pid) => toggleBookmark.mutate(pid)}
+                />
+              ))}
+            </div>
+          )}
         </section>
       </main>
     </div>

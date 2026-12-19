@@ -1,52 +1,39 @@
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Bell, Check, Clock, FileText, Radio, TrendingUp } from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
+import { Header } from "@/components/Header";
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
+import { useNotifications } from "@/hooks/useNotifications";
 
-import React, { useState } from 'react';
-import { Bell, Filter, Check, Clock, FileText, TrendingUp, Link } from 'lucide-react';
-import { Header } from '@/components/Header';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
-import { useNotifications } from '@/hooks/useNotifications';
-import { useNavigate } from 'react-router-dom';
-
-const Notifications = () => {
-  const [activeTab, setActiveTab] = useState<string>("all");
+const Notifications: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<"all" | "trending" | "station_digest">("all");
   const navigate = useNavigate();
-  const { 
-    notifications, 
-    isLoading, 
-    isError, 
-    markAsRead, 
-    markAllAsRead,
-    unreadCount
-  } = useNotifications();
+  const { notifications, isLoading, isError, markAsRead, markAllAsRead, unreadCount } =
+    useNotifications();
 
-  const handleMarkAsRead = (notificationId: string | number) => {
-    markAsRead.mutate(notificationId);
-  };
-
-  const handleMarkAllAsRead = () => {
-    markAllAsRead.mutate();
-  };
-
-  const navigateToPaper = (paperId: string | undefined) => {
-    if (paperId) {
-      navigate(`/paper/${paperId}`);
-    }
-  };
-
-  const filteredNotifications = activeTab === "all" 
-    ? notifications 
-    : notifications?.filter(notification => notification.type === activeTab);
+  const filtered =
+    activeTab === "all"
+      ? notifications
+      : notifications.filter((n) => n.type === activeTab);
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-gray-50">
       <Header />
-      <main className="container pt-24">
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-2">
-            <Bell className="h-6 w-6" />
+      <main className="container pt-24 pb-12 max-w-4xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-2.5">
+            <Bell className="h-6 w-6 text-primary" />
             <h1 className="text-2xl font-bold">Research Updates</h1>
             {unreadCount > 0 && (
               <span className="inline-flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-primary text-primary-foreground text-xs font-medium">
@@ -54,122 +41,113 @@ const Notifications = () => {
               </span>
             )}
           </div>
-          <Button 
-            variant="outline" 
-            onClick={handleMarkAllAsRead}
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => markAllAsRead.mutate()}
             disabled={markAllAsRead.isPending || unreadCount === 0}
           >
-            <Check className="w-4 h-4 mr-2" />
+            <Check className="w-4 h-4 mr-1.5" />
             Mark all as read
-            {markAllAsRead.isPending && (
-              <span className="ml-2 h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-            )}
           </Button>
         </div>
 
-        <Tabs defaultValue="all" className="w-full" onValueChange={setActiveTab}>
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as "all" | "trending" | "station_digest")}
+          className="w-full"
+        >
           <TabsList className="grid grid-cols-3 mb-6">
-            <TabsTrigger value="all">All Updates</TabsTrigger>
-            <TabsTrigger value="citation">
-              Citations
-            </TabsTrigger>
-            <TabsTrigger value="trending">
-              Trending Papers
-            </TabsTrigger>
+            <TabsTrigger value="all">All Updates ({notifications.length})</TabsTrigger>
+            <TabsTrigger value="trending">Trending</TabsTrigger>
+            <TabsTrigger value="station_digest">Station Digest</TabsTrigger>
           </TabsList>
 
           {isLoading ? (
             <div className="space-y-4">
-              {[1, 2, 3].map(i => (
-                <Card key={i}>
-                  <CardHeader>
-                    <Skeleton className="h-5 w-2/3" />
-                    <Skeleton className="h-4 w-1/4" />
-                  </CardHeader>
-                  <CardContent>
-                    <Skeleton className="h-4 w-full" />
-                  </CardContent>
-                </Card>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} className="h-36 w-full rounded-xl" />
               ))}
             </div>
           ) : isError ? (
-            <div className="p-6 text-center text-red-500">
-              Failed to load notifications. Please try again later.
+            <div className="p-6 text-center text-destructive bg-white border rounded-xl">
+              Failed to load research updates.
             </div>
           ) : (
             <TabsContent value={activeTab} className="mt-0">
-              {filteredNotifications && filteredNotifications.length > 0 ? (
+              {filtered.length > 0 ? (
                 <div className="space-y-4">
-                  {filteredNotifications.map((notification) => (
-                    <Card 
-                      key={notification.id} 
-                      className={`${notification.read ? 'bg-muted/50' : 'bg-background border-l-4'} 
-                                ${notification.type === 'citation' ? 'border-l-blue-500' : 'border-l-green-500'}
-                                hover:shadow-md transition-shadow duration-200`}
+                  {filtered.map((notif) => (
+                    <Card
+                      key={notif.id}
+                      className={`${
+                        notif.is_read ? "bg-muted/35" : "bg-white border-l-4"
+                      } ${
+                        notif.type === "trending" ? "border-l-emerald-500" : "border-l-indigo-500"
+                      }`}
                     >
                       <CardHeader className="pb-2">
                         <div className="flex items-center gap-2">
-                          {notification.type === 'citation' ? (
-                            <Badge variant="outline" className="bg-blue-50 text-blue-700">
-                              <Link className="h-3 w-3 mr-1" />
-                              Citation
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="bg-green-50 text-green-700">
+                          {notif.type === "trending" ? (
+                            <Badge variant="outline" className="bg-emerald-50 text-emerald-700">
                               <TrendingUp className="h-3 w-3 mr-1" />
                               Trending
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="bg-indigo-50 text-indigo-700">
+                              <Radio className="h-3 w-3 mr-1" />
+                              Station Digest
+                            </Badge>
+                          )}
+                          {notif.metrics.domain && (
+                            <Badge variant="secondary" className="text-[11px] font-normal">
+                              {notif.metrics.domain}
                             </Badge>
                           )}
                           <span className="text-xs flex items-center text-muted-foreground ml-auto">
                             <Clock className="h-3 w-3 mr-1" />
-                            {notification.date}
+                            {formatDistanceToNow(new Date(notif.created_at), { addSuffix: true })}
                           </span>
                         </div>
-                        <CardTitle className="text-lg mt-2">{notification.title}</CardTitle>
+                        <CardTitle className="text-base mt-2">{notif.title}</CardTitle>
                       </CardHeader>
-                      <CardContent>
-                        <p className="text-sm text-muted-foreground">{notification.description}</p>
-                        
-                        {notification.type === 'citation' && notification.citationCount && (
-                          <div className="mt-2 text-sm">
-                            <span className="font-semibold text-blue-600">Total citations: {notification.citationCount}</span>
-                          </div>
-                        )}
-                        
-                        {notification.type === 'trending' && notification.trendingScore && (
-                          <div className="mt-2 text-sm">
-                            <span className="font-semibold text-green-600">
-                              +{notification.trendingScore}% increase in activity
-                            </span>
-                          </div>
+
+                      <CardContent className="pb-3">
+                        <p className="text-sm text-muted-foreground">{notif.description}</p>
+                        {notif.metrics.citation_count !== undefined && (
+                          <p className="mt-2 text-xs font-semibold text-indigo-700">
+                            Citations: {Number(notif.metrics.citation_count).toLocaleString()}
+                            {notif.metrics.year ? ` • Published ${notif.metrics.year}` : ""}
+                          </p>
                         )}
                       </CardContent>
-                      <CardFooter className="flex justify-between items-center">
-                        <Button 
-                          size="sm" 
-                          variant="secondary" 
-                          onClick={() => navigateToPaper(notification.paperId)}
-                          className="flex items-center gap-1"
-                        >
-                          <FileText className="h-4 w-4 mr-1" />
-                          View Paper
-                        </Button>
-                        
-                        {!notification.read && (
-                          <Button 
-                            size="sm" 
-                            variant="ghost" 
-                            onClick={() => handleMarkAsRead(notification.id)}
+
+                      <CardFooter className="flex justify-between items-center pt-0">
+                        {notif.paper_id ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              navigate(`/paper/${encodeURIComponent(notif.paper_id ?? "")}`)
+                            }
+                            className="gap-1.5"
+                          >
+                            <FileText className="h-4 w-4" />
+                            Inspect Paper
+                          </Button>
+                        ) : (
+                          <span />
+                        )}
+
+                        {!notif.is_read && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => markAsRead.mutate(notif.id)}
                             disabled={markAsRead.isPending}
                           >
-                            {markAsRead.isPending ? (
-                              <>
-                                <span className="mr-2 h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                                Processing...
-                              </>
-                            ) : (
-                              'Mark as read'
-                            )}
+                            Mark as read
                           </Button>
                         )}
                       </CardFooter>
@@ -177,8 +155,9 @@ const Notifications = () => {
                   ))}
                 </div>
               ) : (
-                <div className="p-8 text-center bg-muted/50 rounded-lg">
-                  <p className="text-muted-foreground">No notifications found.</p>
+                <div className="p-10 text-center bg-white border rounded-xl text-muted-foreground text-sm">
+                  No updates in this category yet. Sync new OpenAlex topics to receive Station
+                  Digests.
                 </div>
               )}
             </TabsContent>

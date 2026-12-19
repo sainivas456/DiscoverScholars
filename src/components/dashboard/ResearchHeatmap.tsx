@@ -1,326 +1,213 @@
+import React, { useEffect, useRef, useState } from "react";
+import * as d3 from "d3";
+import { AlertCircle } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
+import type { ActivityMode, TimeRange } from "@/hooks/useAnalytics";
+import type { ActivityDayPoint, ResearchActivityResponse } from "@/types/api";
 
-import React, { useState, useRef, useEffect } from 'react';
-import { Calendar, AlertCircle } from 'lucide-react';
-import * as d3 from 'd3';
-import { 
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from '@/components/ui/hover-card';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useAnalytics, TimeRange } from '@/hooks/useAnalytics';
+interface ResearchHeatmapProps {
+  activity: ResearchActivityResponse | undefined;
+  timeRange: TimeRange;
+  onTimeRangeChange: (range: TimeRange) => void;
+  activityMode: ActivityMode;
+  onActivityModeChange: (mode: ActivityMode) => void;
+  isLoading: boolean;
+  isError: boolean;
+}
 
-export const ResearchHeatmap = () => {
+export const ResearchHeatmap: React.FC<ResearchHeatmapProps> = ({
+  activity,
+  timeRange,
+  onTimeRangeChange,
+  activityMode,
+  onActivityModeChange,
+  isLoading,
+  isError,
+}) => {
   const svgRef = useRef<SVGSVGElement>(null);
-  const { researchActivity, timeRange, changeTimeRange, isLoading, isError } = useAnalytics();
-  const [hoveredData, setHoveredData] = useState<{
-    date: string;
-    value: number;
-    papers: number;
-    categories: string[];
-  } | null>(null);
-  
+  const [hovered, setHovered] = useState<ActivityDayPoint | null>(null);
+
   useEffect(() => {
-    if (isLoading || isError || !researchActivity.data || !svgRef.current) return;
-    
-    // Clear previous chart
-    d3.select(svgRef.current).selectAll('*').remove();
-    
-    const data = researchActivity.data.data || [];
-    const width = svgRef.current.clientWidth || 600;
-    const height = 180;
-    const cellSize = timeRange === 'year' ? 14 : 20;
-    const margin = { top: 20, right: 10, bottom: 30, left: 30 };
-    
-    const svg = d3.select(svgRef.current)
-      .attr('width', width)
-      .attr('height', height)
-      .append('g')
-      .attr('transform', `translate(${margin.left},${margin.top})`);
-    
-    // Format the data for visualization
-    const formatData = data.map((d: any) => ({
-      date: d.date,
-      value: d.count,
-      papers: Math.floor(d.count * 1.5), // For demo purposes
-      categories: ['AI', 'ML', 'Data Science'] // Placeholder categories
-    }));
-    
-    // Define color scale - use a blue gradient
-    const maxValue = d3.max(formatData, d => d.value) || 10;
-    const colorScale = d3.scaleSequential()
+    if (isLoading || isError || !activity || !svgRef.current) return;
+
+    const svgEl = svgRef.current;
+    d3.select(svgEl).selectAll("*").remove();
+
+    const data = activity.data;
+    const width = svgEl.clientWidth || 520;
+    const height = 185;
+    const margin = { top: 20, right: 12, bottom: 32, left: 26 };
+    const innerWidth = Math.max(200, width - margin.left - margin.right);
+
+    const svg = d3
+      .select(svgEl)
+      .attr("width", width)
+      .attr("height", height)
+      .append("g")
+      .attr("transform", `translate(${margin.left},${margin.top})`);
+
+    const maxValue = Math.max(1, d3.max(data, (d) => d.count) || 1);
+    const colorScale = d3
+      .scaleSequential()
       .domain([0, maxValue])
       .interpolator(d3.interpolateBlues);
-    
-    if (timeRange === 'week') {
-      // Create a week view (horizontal bar chart)
-      const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      const cellWidth = (width - margin.left - margin.right) / 7;
-      
-      // Add day labels
-      svg.selectAll('.dayLabel')
-        .data(daysOfWeek)
+
+    if (timeRange === "week") {
+      const cellWidth = innerWidth / Math.max(1, data.length);
+      svg
+        .selectAll(".day-label")
+        .data(data)
         .enter()
-        .append('text')
-        .attr('class', 'dayLabel')
-        .attr('x', (d, i) => i * cellWidth + cellWidth / 2)
-        .attr('y', -5)
-        .attr('text-anchor', 'middle')
-        .attr('font-size', '10px')
-        .attr('fill', '#666')
-        .text(d => d);
-      
-      // Add cells
-      svg.selectAll('.cell')
-        .data(formatData)
+        .append("text")
+        .attr("x", (_d, i) => i * cellWidth + cellWidth / 2)
+        .attr("y", -6)
+        .attr("text-anchor", "middle")
+        .attr("font-size", "10px")
+        .attr("fill", "#64748b")
+        .text((d) => d.date.slice(5));
+
+      svg
+        .selectAll(".cell")
+        .data(data)
         .enter()
-        .append('rect')
-        .attr('class', 'cell')
-        .attr('x', (d, i) => i * cellWidth)
-        .attr('y', 0)
-        .attr('width', cellWidth - 2)
-        .attr('height', cellSize)
-        .attr('rx', 2)
-        .attr('ry', 2)
-        .attr('fill', d => colorScale(d.value))
-        .on('mouseover', function(event, d) {
-          setHoveredData(d);
-          d3.select(this)
-            .attr('stroke', '#000')
-            .attr('stroke-width', 1);
-        })
-        .on('mouseout', function() {
-          setHoveredData(null);
-          d3.select(this)
-            .attr('stroke', 'none');
-        });
-        
-    } else if (timeRange === 'month') {
-      // Create a month view (calendar grid)
-      const weeks = 5; // 5 weeks in a month view
-      const days = 7;  // 7 days in a week
-      
-      const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      
-      // Add day of week labels
-      svg.selectAll('.dayLabel')
-        .data(dayLabels)
+        .append("rect")
+        .attr("x", (_d, i) => i * cellWidth + 2)
+        .attr("y", 4)
+        .attr("width", Math.max(8, cellWidth - 6))
+        .attr("height", 64)
+        .attr("rx", 6)
+        .attr("fill", (d) => (d.count === 0 ? "#f1f5f9" : colorScale(d.count)))
+        .attr("stroke", "#e2e8f0")
+        .on("mouseover", (_e, d) => setHovered(d))
+        .on("mouseout", () => setHovered(null));
+
+      svg
+        .selectAll(".count-label")
+        .data(data)
         .enter()
-        .append('text')
-        .attr('class', 'dayLabel')
-        .attr('x', -5)
-        .attr('y', (d, i) => i * cellSize + cellSize / 2)
-        .attr('text-anchor', 'end')
-        .attr('dominant-baseline', 'middle')
-        .attr('font-size', '9px')
-        .attr('fill', '#666')
-        .text(d => d.substring(0, 1));
-      
-      // Add cells for each day
-      const daysInMonth = Math.min(formatData.length, weeks * days);
-      const cellData = formatData.slice(0, daysInMonth);
-      
-      svg.selectAll('.cell')
-        .data(cellData)
+        .append("text")
+        .attr("x", (_d, i) => i * cellWidth + cellWidth / 2)
+        .attr("y", 40)
+        .attr("text-anchor", "middle")
+        .attr("font-size", "11px")
+        .attr("font-weight", "600")
+        .attr("fill", (d) => (d.count > maxValue * 0.6 ? "#ffffff" : "#334155"))
+        .text((d) => d.count);
+    } else {
+      const cols = timeRange === "month" ? 10 : Math.ceil(data.length / 7);
+      const rows = timeRange === "month" ? 3 : 7;
+      const cellW = Math.max(8, Math.min(28, innerWidth / Math.max(1, cols) - 2));
+      const cellH = timeRange === "month" ? 28 : 14;
+
+      svg
+        .selectAll(".cell")
+        .data(data)
         .enter()
-        .append('rect')
-        .attr('class', 'cell')
-        .attr('x', (d, i) => Math.floor(i / 7) * cellSize)
-        .attr('y', (d, i) => (i % 7) * cellSize)
-        .attr('width', cellSize - 2)
-        .attr('height', cellSize - 2)
-        .attr('rx', 2)
-        .attr('ry', 2)
-        .attr('fill', d => colorScale(d.value))
-        .on('mouseover', function(event, d) {
-          setHoveredData(d);
-          d3.select(this)
-            .attr('stroke', '#000')
-            .attr('stroke-width', 1);
-        })
-        .on('mouseout', function() {
-          setHoveredData(null);
-          d3.select(this)
-            .attr('stroke', 'none');
-        });
-      
-      // Add date labels (1-31)
-      svg.selectAll('.dateLabel')
-        .data(cellData)
-        .enter()
-        .append('text')
-        .attr('class', 'dateLabel')
-        .attr('x', (d, i) => Math.floor(i / 7) * cellSize + cellSize / 2)
-        .attr('y', (d, i) => (i % 7) * cellSize + cellSize / 2)
-        .attr('text-anchor', 'middle')
-        .attr('dominant-baseline', 'middle')
-        .attr('font-size', '8px')
-        .attr('fill', d => d.value > maxValue * 0.7 ? '#fff' : '#333')
-        .text((d, i) => i + 1);
-        
-    } else if (timeRange === 'year') {
-      // Year view with months across the top
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      const cellWidth = (width - margin.left - margin.right) / 53; // 53 weeks max in a year
-      const cellHeight = cellSize;
-      
-      // Add month labels
-      svg.selectAll('.monthLabel')
-        .data(months)
-        .enter()
-        .append('text')
-        .attr('class', 'monthLabel')
-        .attr('x', (d, i) => i * (width - margin.left - margin.right) / 12 + cellWidth)
-        .attr('y', -5)
-        .attr('text-anchor', 'start')
-        .attr('font-size', '9px')
-        .attr('fill', '#666')
-        .text(d => d);
-      
-      // Create a simplified year view (just colored blocks for each week)
-      svg.selectAll('.cell')
-        .data(formatData)
-        .enter()
-        .append('rect')
-        .attr('class', 'cell')
-        .attr('x', (d, i) => Math.floor(i / 7) * cellWidth)
-        .attr('y', (d, i) => (i % 7) * cellHeight)
-        .attr('width', cellWidth - 1)
-        .attr('height', cellHeight - 1)
-        .attr('rx', 2)
-        .attr('ry', 2)
-        .attr('fill', d => colorScale(d.value))
-        .on('mouseover', function(event, d) {
-          setHoveredData(d);
-          d3.select(this)
-            .attr('stroke', '#000')
-            .attr('stroke-width', 1);
-        })
-        .on('mouseout', function() {
-          setHoveredData(null);
-          d3.select(this)
-            .attr('stroke', 'none');
-        });
+        .append("rect")
+        .attr("x", (_d, i) =>
+          timeRange === "month"
+            ? (i % cols) * (cellW + 4)
+            : Math.floor(i / rows) * (cellW + 2)
+        )
+        .attr("y", (_d, i) =>
+          timeRange === "month"
+            ? Math.floor(i / cols) * (cellH + 4)
+            : (i % rows) * (cellH + 2)
+        )
+        .attr("width", cellW)
+        .attr("height", cellH)
+        .attr("rx", 3)
+        .attr("fill", (d) => (d.count === 0 ? "#f1f5f9" : colorScale(d.count)))
+        .attr("stroke", "#e2e8f0")
+        .attr("stroke-width", 0.5)
+        .on("mouseover", (_e, d) => setHovered(d))
+        .on("mouseout", () => setHovered(null));
     }
-    
-    // Add legend
-    const legendWidth = 150;
-    const legendHeight = 10;
-    const legendX = width - legendWidth - margin.right;
-    
-    const legendScale = d3.scaleLinear()
-      .domain([0, maxValue])
-      .range([0, legendWidth]);
-      
-    const legendAxis = d3.axisBottom(legendScale)
-      .ticks(5)
-      .tickSize(5);
-    
-    const defs = svg.append('defs');
-    const linearGradient = defs.append('linearGradient')
-      .attr('id', 'linear-gradient');
-      
-    linearGradient.selectAll('stop')
-      .data([
-        {offset: "0%", color: colorScale(0)},
-        {offset: "100%", color: colorScale(maxValue)}
-      ])
-      .enter()
-      .append('stop')
-      .attr('offset', d => d.offset)
-      .attr('stop-color', d => d.color);
-    
-    svg.append('rect')
-      .attr('x', legendX)
-      .attr('y', height - legendHeight - 20)
-      .attr('width', legendWidth)
-      .attr('height', legendHeight)
-      .style('fill', 'url(#linear-gradient)');
-      
-    svg.append('g')
-      .attr('transform', `translate(${legendX}, ${height - 20})`)
-      .call(legendAxis)
-      .selectAll('text')
-      .attr('font-size', '8px');
-    
-    svg.append('text')
-      .attr('x', legendX)
-      .attr('y', height - legendHeight - 25)
-      .attr('font-size', '9px')
-      .attr('fill', '#666')
-      .attr('text-anchor', 'start')
-      .text('Activity');
-      
-  }, [researchActivity.data, timeRange, isLoading, isError]);
+
+    const totalEvents = d3.sum(data, (d) => d.count);
+    svg
+      .append("text")
+      .attr("x", 0)
+      .attr("y", height - margin.top - 8)
+      .attr("font-size", "11px")
+      .attr("fill", "#64748b")
+      .text(
+        activityMode === "user"
+          ? `${totalEvents} personal research events recorded`
+          : `${totalEvents} corpus publications in window`
+      );
+  }, [activity, activityMode, isError, isLoading, timeRange]);
 
   return (
-    <div className="p-4">
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-medium">Research Activity</h3>
-        
-        <div className="flex items-center">
-          <HoverCard>
-            <HoverCardTrigger asChild>
-              <span className="mr-2 cursor-help">
-                <AlertCircle className="w-4 h-4 text-muted-foreground" />
-              </span>
-            </HoverCardTrigger>
-            <HoverCardContent className="w-80">
-              <div className="space-y-2">
-                <h4 className="font-semibold">About Research Activity</h4>
-                <p className="text-sm text-muted-foreground">
-                  This heatmap displays your research activity over time.
-                  Darker colors indicate more activity on that day.
-                </p>
-              </div>
-            </HoverCardContent>
-          </HoverCard>
-          
-          <Tabs 
-            value={timeRange} 
-            onValueChange={(value) => changeTimeRange(value as TimeRange)}
-            className="z-10"
+    <div className="space-y-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-md border p-0.5 bg-muted/40">
+          <Button
+            type="button"
+            variant={activityMode === "corpus" ? "secondary" : "ghost"}
+            size="sm"
+            className="h-7 text-xs px-2.5"
+            onClick={() => onActivityModeChange("corpus")}
           >
-            <TabsList className="h-8">
-              <TabsTrigger value="week" className="text-xs">Week</TabsTrigger>
-              <TabsTrigger value="month" className="text-xs">Month</TabsTrigger>
-              <TabsTrigger value="year" className="text-xs">Year</TabsTrigger>
-            </TabsList>
-          </Tabs>
+            Corpus
+          </Button>
+          <Button
+            type="button"
+            variant={activityMode === "user" ? "secondary" : "ghost"}
+            size="sm"
+            className="h-7 text-xs px-2.5"
+            onClick={() => onActivityModeChange("user")}
+          >
+            My Activity
+          </Button>
         </div>
+
+        <Tabs
+          value={timeRange}
+          onValueChange={(value) => onTimeRangeChange(value as TimeRange)}
+        >
+          <TabsList className="h-8">
+            <TabsTrigger value="week" className="text-xs px-2.5">
+              Week
+            </TabsTrigger>
+            <TabsTrigger value="month" className="text-xs px-2.5">
+              Month
+            </TabsTrigger>
+            <TabsTrigger value="year" className="text-xs px-2.5">
+              6 Mo
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
-      
+
       <div className="relative">
         {isLoading ? (
-          <div className="h-[180px] flex items-center justify-center">
-            <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
+          <div className="h-[185px] flex items-center justify-center">
+            <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full" />
           </div>
         ) : isError ? (
-          <div className="h-[180px] flex items-center justify-center">
-            <p className="text-destructive flex items-center">
-              <AlertCircle className="w-4 h-4 mr-2" /> Failed to load activity data
-            </p>
+          <div className="h-[185px] flex items-center justify-center text-sm text-destructive">
+            <AlertCircle className="w-4 h-4 mr-2" /> Failed to load activity analytics
           </div>
         ) : (
-          <div className="mt-2">
-            <svg ref={svgRef} className="w-full"></svg>
-            
-            {hoveredData && (
-              <div 
-                className="absolute bg-white border border-gray-200 rounded-md p-2 shadow-md text-xs z-50"
-                style={{ 
-                  top: '40px',
-                  right: '20px'
-                }}
-              >
-                <p className="font-semibold">{hoveredData.date}</p>
-                <p>{hoveredData.papers} papers</p>
-                <p className="text-muted-foreground">
-                  Topics: {hoveredData.categories.join(', ')}
+          <>
+            <svg ref={svgRef} className="w-full" />
+            {hovered && (
+              <div className="absolute top-1 right-1 bg-white/95 border rounded-md px-3 py-2 shadow-md text-xs z-20 pointer-events-none">
+                <p className="font-semibold">{hovered.date}</p>
+                <p>
+                  {hovered.count}{" "}
+                  {activityMode === "user" ? "research actions" : "papers published"}
                 </p>
+                {hovered.categories.length > 0 && (
+                  <p className="text-muted-foreground mt-0.5">
+                    Domains: {hovered.categories.join(", ")}
+                  </p>
+                )}
               </div>
             )}
-          </div>
+          </>
         )}
       </div>
     </div>

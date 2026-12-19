@@ -1,34 +1,43 @@
+import React from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TrendingTopics } from "@/components/TrendingTopics";
+import { ResearchHeatmap } from "@/components/dashboard/ResearchHeatmap";
+import { useAnalytics } from "@/hooks/useAnalytics";
 
-import React from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { TrendingTopics } from '@/components/TrendingTopics';
-import { ResearchHeatmap } from '@/components/dashboard/ResearchHeatmap';
+export const VisualizationGrid: React.FC = () => {
+  const {
+    topicTrends,
+    researchActivity,
+    timeRange,
+    setTimeRange,
+    activityMode,
+    setActivityMode,
+  } = useAnalytics();
 
-interface VisualizationGridProps {
-  trendingTopics: {
-    name: string;
-    growth: string;
-    papers: number;
-  }[];
-}
-
-export const VisualizationGrid = ({ trendingTopics }: VisualizationGridProps) => {
   return (
     <div className="grid md:grid-cols-2 gap-6 mb-12">
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-lg font-medium">Activity Overview</CardTitle>
+          <CardTitle className="text-lg font-medium">Research Activity Heatmap</CardTitle>
         </CardHeader>
         <CardContent className="pt-0">
-          <ResearchHeatmap />
+          <ResearchHeatmap
+            activity={researchActivity.data}
+            timeRange={timeRange}
+            onTimeRangeChange={setTimeRange}
+            activityMode={activityMode}
+            onActivityModeChange={setActivityMode}
+            isLoading={researchActivity.isLoading}
+            isError={researchActivity.isError}
+          />
         </CardContent>
       </Card>
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-lg font-medium">Trending Topics</CardTitle>
+          <CardTitle className="text-lg font-medium">Corpus Domain Trends</CardTitle>
         </CardHeader>
         <CardContent className="pt-0">
-          <TrendingTopics topics={trendingTopics} />
+          <TrendingTopics topics={topicTrends.data ?? []} isLoading={topicTrends.isLoading} />
         </CardContent>
       </Card>
     </div>
