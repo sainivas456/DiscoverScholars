@@ -40,6 +40,38 @@ const DOMAIN_META: Record<string, { icon: string; description: string }> = {
     icon: "🌍",
     description: "Earth system modeling, climate forecasting, carbon mitigation, and sustainability.",
   },
+  "Robotics and Autonomous Systems": {
+    icon: "🤖",
+    description: "Embodied AI, motion planning, robotic manipulation, and autonomous navigation.",
+  },
+  "Cybersecurity and Privacy": {
+    icon: "🛡️",
+    description: "Cryptography, intrusion detection, adversarial robustness, and privacy-preserving systems.",
+  },
+  "Data Science and Databases": {
+    icon: "🗄️",
+    description: "Query optimization, vector databases, lakehouses, and distributed data systems.",
+  },
+  "Human-Computer Interaction": {
+    icon: "🖥️",
+    description: "Usability, human-AI collaboration, interactive interfaces, accessibility, and XR.",
+  },
+  "Software Engineering": {
+    icon: "⚙️",
+    description: "Program analysis, automated testing, LLM code generation, and software verification.",
+  },
+  "Materials and Computational Physics": {
+    icon: "🧪",
+    description: "Density functional theory, interatomic potentials, and computational materials discovery.",
+  },
+  "Medicine and Health Informatics": {
+    icon: "🩺",
+    description: "Clinical prediction, electronic health records, medical AI, and diagnostic systems.",
+  },
+  "Mathematics and Statistics": {
+    icon: "📐",
+    description: "Statistical inference, convex optimization, probability theory, and causal modeling.",
+  },
 };
 
 const Onboarding: React.FC = () => {

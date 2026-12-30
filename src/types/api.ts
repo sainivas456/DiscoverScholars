@@ -7,6 +7,14 @@ export const CANONICAL_DOMAINS = [
   "Bioinformatics",
   "Neuroscience",
   "Climate Science",
+  "Robotics and Autonomous Systems",
+  "Cybersecurity and Privacy",
+  "Data Science and Databases",
+  "Human-Computer Interaction",
+  "Software Engineering",
+  "Materials and Computational Physics",
+  "Medicine and Health Informatics",
+  "Mathematics and Statistics",
 ] as const;
 
 export type CanonicalDomain = (typeof CANONICAL_DOMAINS)[number];

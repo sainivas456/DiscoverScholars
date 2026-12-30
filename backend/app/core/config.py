@@ -14,6 +14,14 @@ CANONICAL_DOMAINS: list[str] = [
     "Bioinformatics",
     "Neuroscience",
     "Climate Science",
+    "Robotics and Autonomous Systems",
+    "Cybersecurity and Privacy",
+    "Data Science and Databases",
+    "Human-Computer Interaction",
+    "Software Engineering",
+    "Materials and Computational Physics",
+    "Medicine and Health Informatics",
+    "Mathematics and Statistics",
 ]
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -39,6 +47,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:8080,http://localhost:5173,http://127.0.0.1:8080"
 
     openalex_mailto: str = "discoverscholars@example.com"
+    openalex_api_key: str = ""
     embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
     embedding_dim: int = 384
 

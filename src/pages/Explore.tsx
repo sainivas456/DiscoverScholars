@@ -43,6 +43,10 @@ const PALETTE = [
   "#06b6d4",
   "#84cc16",
   "#6366f1",
+  "#d946ef",
+  "#059669",
+  "#e11d48",
+  "#0284c7",
 ];
 
 const DOMAIN_COLOR_MAP: Record<string, string> = Object.fromEntries(
@@ -300,7 +304,7 @@ const Explore: React.FC = () => {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All 8 Domains</SelectItem>
+                      <SelectItem value="all">All Domains</SelectItem>
                       {CANONICAL_DOMAINS.map((d) => (
                         <SelectItem key={d} value={d}>
                           {d}
