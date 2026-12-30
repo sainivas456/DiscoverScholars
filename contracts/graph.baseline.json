@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0.0",
+  "captured_phase": "phase-0",
+  "source_commit": "c2ec5bd",
+  "corpus": {
+    "node_count": 1943,
+    "edge_count": 6335
+  },
+  "graph": {
+    "node_count": 1943,
+    "edge_count": 6335,
+    "modularity": 0.667,
+    "homophily": 0.5471,
+    "giant_component_size": 1405,
+    "avg_degree": 6.473,
+    "avg_clustering": 0.1538
+  },
+  "gates": {
+    "modularity_min": 0.647,
+    "homophily_tolerance": 0.02,
+    "coord_bounds": [-1000.0, 1000.0],
+    "determinism_seed": 42
+  },
+  "search_evaluation": {
+    "sample_size": 250,
+    "precision_at_k": {
+      "1": 0.336,
+      "5": 0.2072,
+      "10": 0.168
+    },
+    "recall_at_k": {
+      "1": 0.056,
+      "5": 0.1605,
+      "10": 0.248
+    },
+    "ndcg_at_k": {
+      "1": 0.336,
+      "5": 0.2555,
+      "10": 0.2624
+    },
+    "pgvector_latency_ms": {
+      "p50": 4.39,
+      "p95": 5.02
+    }
+  }
+}
